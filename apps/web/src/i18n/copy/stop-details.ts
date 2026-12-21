@@ -22,6 +22,12 @@ const ca = {
     `no s'han pogut carregar les hores de ${
       failed.length === 1 ? "la línia" : "les línies"
     } ${joined}`,
+  timetableOnly:
+    "ara mateix no hi ha temps real. aquestes hores són de l'horari oficial.",
+  timetableLines: (codes: string[], joined: string) =>
+    `${codes.length === 1 ? "la línia" : "les línies"} ${joined} no ${
+      codes.length === 1 ? "té" : "tenen"
+    } hores en temps real ara mateix. mostrem les de l'horari oficial.`,
   deleted:
     "aquesta parada ja no es troba en servei. pot ser temporal per obres o canvis de ruta.",
   deletedSaved:
@@ -128,6 +134,12 @@ const es: StopDetailsCopy = {
     `no se han podido cargar las horas de ${
       failed.length === 1 ? "la línea" : "las líneas"
     } ${joined}`,
+  timetableOnly:
+    "ahora mismo no hay tiempo real. estas horas son del horario oficial.",
+  timetableLines: (codes: string[], joined: string) =>
+    `${codes.length === 1 ? "la línea" : "las líneas"} ${joined} no ${
+      codes.length === 1 ? "tiene" : "tienen"
+    } horas en tiempo real ahora mismo. mostramos las del horario oficial.`,
   deleted:
     "esta parada ya no está en servicio. puede ser temporal, por obras o cambios de ruta.",
   deletedSaved:

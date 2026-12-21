@@ -9,6 +9,7 @@ import {
   pickServiceDays,
   stopDepartures,
   typicalHeadway,
+  upcomingSchedules,
   type TimetableRowInput,
 } from "./timetable-views";
 
@@ -265,5 +266,66 @@ describe("stopDepartures", () => {
       days,
     );
     expect(groups.map((g) => g.lineCode)).toEqual(["9", "10", "n1"]);
+  });
+});
+
+describe("upcomingSchedules", () => {
+  const line2 = {
+    line: { externalId: "130", code: "2", name: "ronda" },
+    journey: "ronda",
+    trayectoId: 4,
+    date: "2026-10-05",
+    timetable: line2Loop.parsed,
+  };
+  const n1 = {
+    line: { externalId: "717", code: "n1", name: "nit" },
+    journey: "nit",
+    trayectoId: 1,
+    date: "2026-10-10",
+    timetable: n1Saturday.parsed,
+  };
+  const terminal = line2Loop.parsed.stops[0]!;
+  const n1Origin = n1Saturday.parsed.stops[0]!;
+
+  it("lists the next departures as timetable times, in Lleida's clock", () => {
+    // 06:53 is the first bus out; Lleida is on UTC+2 in october.
+    const [line] = upcomingSchedules(
+      terminal,
+      [line2],
+      new Date("2026-10-05T04:00:00Z"),
+    );
+    expect(line).toMatchObject({ externalLineId: "130", lineCode: "2" });
+    const times = line!.journeys[0]!.scheduledTimes;
+    expect(times).toHaveLength(5);
+    expect(times[0]).toEqual({
+      arrivalTime: new Date("2026-10-05T04:53:00Z"),
+      isRealTime: false,
+      accessible: null,
+    });
+  });
+
+  it("merges two segments of one journey, each minute once", () => {
+    const now = new Date("2026-10-05T04:00:00Z");
+    expect(
+      upcomingSchedules(terminal, [line2, { ...line2, trayectoId: 5 }], now),
+    ).toEqual(upcomingSchedules(terminal, [line2], now));
+  });
+
+  it("keeps yesterday's night service after midnight", () => {
+    // 01:00 on sunday, inside saturday's 22:50 to 05:15 service.
+    const now = new Date("2026-10-10T23:00:00Z");
+    const [line] = upcomingSchedules(n1Origin, [n1], now);
+    const next = line!.journeys[0]!.scheduledTimes[0]!.arrivalTime.getTime();
+    expect(next).toBeGreaterThan(now.getTime());
+    expect(next - now.getTime()).toBeLessThan(2 * 60 * 60 * 1000);
+  });
+
+  it("keeps a line with nothing left to run, without journeys", () => {
+    const [line] = upcomingSchedules(
+      terminal,
+      [line2],
+      new Date("2026-10-06T12:00:00Z"),
+    );
+    expect(line).toMatchObject({ lineCode: "2", journeys: [] });
   });
 });
