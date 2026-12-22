@@ -1,4 +1,5 @@
-import type { StoredTimetable } from "@moventis/shared";
+import type { Schedules, StoredTimetable } from "@moventis/shared";
+import { instantAtServiceSecond, serviceSecondOf } from "./zoned-time";
 
 /**
  * What the line and stop pages show from stored `Timetable` rows.
@@ -286,4 +287,71 @@ export function stopDepartures(
       a.lineCode.localeCompare(b.lineCode, undefined, { numeric: true }) ||
       a.destination.localeCompare(b.destination),
   );
+}
+
+/** Enough to plan the next while around, and about what a live board lists. */
+const UPCOMING_PER_JOURNEY = 5;
+
+export interface UpcomingRowInput extends TimetableRowInput {
+  line: { externalId: string; code: string; name: string };
+  /** The variant's name from Moventis, which is what a live board calls the journey. */
+  journey: string;
+}
+
+/**
+ * The next departures from one stop in the shape of a live board, for when
+ * there is no live board to show.
+ *
+ * Pass yesterday's rows along with today's: a night line's service day runs
+ * past midnight. A line that has rows but nothing left to run comes back with
+ * no journeys ("no buses"); a line with no rows at all is absent, because the
+ * timetable has nothing to say about it.
+ */
+export function upcomingSchedules(
+  stopId: string,
+  rows: UpcomingRowInput[],
+  now: Date,
+): Schedules {
+  const lines = new Map<
+    string,
+    { line: UpcomingRowInput["line"]; journeys: Map<string, Set<number>> }
+  >();
+  for (const { line, journey, date, timetable } of rows) {
+    const entry = lines.get(line.externalId) ?? {
+      line,
+      journeys: new Map<string, Set<number>>(),
+    };
+    lines.set(line.externalId, entry);
+
+    const nowSecond = serviceSecondOf(date, now);
+    const upcoming = departuresAt(timetable, stopId)
+      .filter((minute) => minute * 60 > nowSecond)
+      .slice(0, UPCOMING_PER_JOURNEY)
+      .map((minute) => instantAtServiceSecond(date, minute * 60).getTime());
+    if (upcoming.length === 0) continue;
+    const times = entry.journeys.get(journey) ?? new Set<number>();
+    upcoming.forEach((time) => times.add(time));
+    entry.journeys.set(journey, times);
+  }
+
+  return [...lines.values()].map(({ line, journeys }) => ({
+    externalLineId: line.externalId,
+    lineCode: line.code,
+    lineName: line.name,
+    selected: false,
+    incidencias: null,
+    journeys: [...journeys]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, times]) => ({
+        name,
+        scheduledTimes: [...times]
+          .sort((a, b) => a - b)
+          .slice(0, UPCOMING_PER_JOURNEY)
+          .map((time) => ({
+            arrivalTime: new Date(time),
+            isRealTime: false,
+            accessible: null,
+          })),
+      })),
+  }));
 }

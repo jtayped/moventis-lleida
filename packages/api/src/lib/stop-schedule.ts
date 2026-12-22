@@ -186,6 +186,13 @@ export async function getStopSchedule(
       externalRouteId,
       priority,
     );
+    // axios hands back a string only when the body was not JSON. During an
+    // outage Moventis serves its HTML error page with a 200, so this is the
+    // service being down, not the contract changing.
+    if (typeof data === "string") {
+      console.error("Moventis API answered with a non-JSON body");
+      return null;
+    }
     return parseSchedulesResponse(data, new Date());
   } catch (error) {
     if (error instanceof z.ZodError) {

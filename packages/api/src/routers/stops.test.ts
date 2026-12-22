@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Schedules } from "@moventis/shared";
+import { paradasFixtures } from "@moventis/shared/fixtures";
 import type * as StopScheduleModule from "../lib/stop-schedule";
 
 // Avoid constructing the real Prisma client (the router gets `db` via ctx instead).
@@ -93,17 +94,37 @@ interface FakeStop {
   externalId: string;
   name: string;
   deletedAt: Date | null;
-  routes: { code: string; externalId: string }[];
+  routes: { id: string; code: string; externalId: string }[];
 }
 
-function stopCaller(stop: FakeStop | null) {
+/** A stored `Timetable` row for one route, joined as the router reads it. */
+function timetableRow(route: { code: string; externalId: string }) {
+  return {
+    trayectoId: 4,
+    date: new Date("2026-10-05"),
+    unpaired: null,
+    ...paradasFixtures.line2Loop.parsed,
+    route: { ...route, name: "RONDA", variants: [] },
+  };
+}
+
+function stopCaller(
+  stop: FakeStop | null,
+  timetableRows: ReturnType<typeof timetableRow>[] = [],
+) {
   const findUnique = vi.fn((_args: Record<string, unknown>) =>
     Promise.resolve(stop),
   );
-  const db = { stop: { findUnique } };
+  const findMany = vi.fn((_args: { where: Record<string, unknown> }) =>
+    Promise.resolve(timetableRows),
+  );
+  const db = { stop: { findUnique }, timetable: { findMany } };
+  const { stops } = createCaller({ db, headers: new Headers() } as never);
   return {
     findUnique,
-    call: createCaller({ db, headers: new Headers() } as never).stops.get,
+    findMany,
+    call: stops.get,
+    callTimetable: stops.getFromTimetable,
   };
 }
 
@@ -113,8 +134,8 @@ const twoRouteStop: FakeStop = {
   name: "Ronda",
   deletedAt: null,
   routes: [
-    { code: "1", externalId: "101" },
-    { code: "9", externalId: "137" },
+    { id: "r1", code: "1", externalId: "101" },
+    { id: "r9", code: "9", externalId: "137" },
   ],
 };
 
@@ -147,7 +168,44 @@ describe("stops.get", () => {
     // The timetable is short, not empty — without this the client shows line 9's
     // times as the whole truth and line 1 silently vanishes from the stop.
     expect(result.failedRoutes).toEqual(["1"]);
+    expect(result.timetableRoutes).toEqual([]);
     expect(result.schedules).toHaveLength(1);
+  });
+
+  it("fills a failed route in from the stored timetable", async () => {
+    mockedSchedule.mockImplementation((_stop, routeExt) =>
+      Promise.resolve(routeExt === "101" ? null : scheduleFor("9", "137")),
+    );
+    const { findMany, call } = stopCaller(twoRouteStop, [
+      timetableRow({ code: "1", externalId: "101" }),
+    ]);
+
+    const result = await call({ externalId: "10211" });
+
+    expect(findMany.mock.calls[0]?.[0].where).toMatchObject({
+      routeId: { in: ["r1"] },
+      stops: { has: "10211" },
+    });
+    expect(result.schedules.map((s) => s.lineCode)).toEqual(["9", "1"]);
+    expect(result.timetableRoutes).toEqual(["1"]);
+    expect(result.failedRoutes).toEqual([]);
+  });
+
+  it("does not report a failed route another route's answer already lists", async () => {
+    mockedSchedule.mockImplementation((_stop, routeExt) =>
+      Promise.resolve(
+        routeExt === "101"
+          ? null
+          : [...scheduleFor("1", "101"), ...scheduleFor("9", "137")],
+      ),
+    );
+    const { findMany, call } = stopCaller(twoRouteStop);
+
+    await expect(call({ externalId: "10211" })).resolves.toMatchObject({
+      failedRoutes: [],
+      timetableRoutes: [],
+    });
+    expect(findMany).not.toHaveBeenCalled();
   });
 
   it("throws when every route's live fetch failed", async () => {
@@ -186,6 +244,30 @@ describe("stops.get", () => {
     const { call } = stopCaller(null);
     await expect(call({ externalId: "nope" })).rejects.toMatchObject({
       code: "NOT_FOUND",
+    });
+  });
+});
+
+describe("stops.getFromTimetable", () => {
+  it("answers without calling Moventis, naming the lines it has no times for", async () => {
+    const { callTimetable } = stopCaller(twoRouteStop, [
+      timetableRow({ code: "1", externalId: "101" }),
+    ]);
+
+    const result = await callTimetable({ externalId: "10211" });
+
+    expect(result).toMatchObject({
+      name: "Ronda",
+      timetableRoutes: ["1"],
+      failedRoutes: ["9"],
+    });
+    expect(mockedSchedule).not.toHaveBeenCalled();
+  });
+
+  it("throws when nothing is stored, rather than claiming no buses run", async () => {
+    const { callTimetable } = stopCaller(twoRouteStop);
+    await expect(callTimetable({ externalId: "10211" })).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
     });
   });
 });
