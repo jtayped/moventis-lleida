@@ -115,9 +115,9 @@ Defined in `packages/api`, consumed by both RSC (via `apps/web/src/trpc/server.t
 - `stops.getMany` — filters stops by route codes and/or search query
 - `stops.getByRoute` — every stop on one line
 - Both of the two above return `StopWithLines` (a `Stop` plus `lineCodes: string[]`), not a bare `Stop`, so a search result can draw its line chips without a second query. Codes only — the colour is already on the client from the weekly-cached `routes.getAll`. The `deletedAt: null` filter has to be written into that `include` by hand: the soft-delete extension in `packages/db` reaches `findMany`, never an included relation.
-- `stops.get` — fetches a single stop + live schedules from Moventis API, keyed by `Stop.externalId` (not the internal cuid) because that id is public in the URL. A line whose live fetch failed is filled in from the stored `Timetable` and named in `timetableRoutes`; one with no stored timetable either is named in `failedRoutes`, so a partial outage never reads as a complete list. When every route fails it throws `INTERNAL_SERVER_ERROR` instead, and `buses.byLine` does the same when every probe fails — an outage must not reach the UI as "no buses are running".
+- `stops.get` — fetches a single stop + live schedules from Moventis API, keyed by `Stop.externalId` (not the internal cuid) because that id is public in the URL. When Moventis does not answer it throws `INTERNAL_SERVER_ERROR`, and `buses.byLine` does the same when every probe fails — an outage must not reach the UI as "no buses are running".
 - `stops.getFromTimetable` — `stops.get`'s shape from the stored timetable alone, no Moventis call. The drawer asks it from the first failed live attempt, and shows it only when it holds no live times from the last two minutes, because recent live times know about a late bus and the timetable does not. Moventis outages arrive as timeouts and as an HTML page with a 200; `getStopSchedule` returns null for both.
-- `stops.getByExternalIds` — bare stops for the saved-stops list. Database-only and includes soft-deleted stops, unlike every other stop query. `stops.get` would fire one live Moventis request per route on the stop, so resolving N saved ids through it would push ~3N calls through the 5 req/s throttle before the map could draw anything.
+- `stops.getByExternalIds` — bare stops for the saved-stops list. Database-only and includes soft-deleted stops, unlike every other stop query. `stops.get` would fire a live Moventis request per stop, so resolving N saved ids through it would push at least N calls through the 5 req/s throttle before the map could draw anything.
 - `directions.plan` — bus itineraries between two points (see Directions), timed from Moventis's live boards: up to 12 requests in the queue's `"batch"` lane, so it answers in a second or a few. It throws `PRECONDITION_FAILED` when the day has no stored timetable rather than returning an empty list, for the same reason `stops.get` throws on a full outage.
 - `content.lines` / `content.line` / `content.stops` / `content.stop` — the line and stop pages' data (`packages/api/src/routers/content.ts`), from the database only: timetables come through `readStoredTimetable` and `lib/timetable-views.ts`, cached for an hour and keyed by Lleida's date. Nothing here calls Moventis, so a crawler fetching every page never reaches the 5 req/s throttle.
 
@@ -234,10 +234,9 @@ Three things are load-bearing and not visible in the code:
 
 - **`stops.nextArrivals` costs one upstream request per stop, not one per route.**
   `GetTiemposParada` answers with every line serving the stop whatever route id the URL
-  names, so unlike `stops.get` — which fans out over the stop's routes and merges — this asks
-  once. `schedule-contract.test.ts` pins that against the two recorded snapshots; if it ever
-  stops holding, this feature's budget triples silently. The route it asks about is one that
-  operates today where possible, because a dormant line's id answers the `{"idLinea":"N"}`
+  names, so this asks once. `schedule-contract.test.ts` pins that against the two recorded snapshots; if it ever
+  stops holding, stops show only some of their lines. The route it asks about is a running one
+  where possible, because a dormant line's id answers the `{"idLinea":"N"}`
   sentinel and a stop served by a running line would report nothing.
 - **The cap is not what protects the drawer — the priority lane is.** `ThrottledQueue` has
   three lanes: `nextArrivals` is the only caller that passes `"low"`, `directions.plan` the
@@ -257,7 +256,7 @@ Three things are load-bearing and not visible in the code:
 
 The pill names a selected line where the stop serves one and falls back to the earliest of
 any line otherwise, so a saved stop off every selected line still answers "what comes here?".
-`SettleCache` (`packages/api/src/lib/settle-cache.ts`) backs both this and `buses.byLine`:
+`SettleCache` (`packages/api/src/lib/settle-cache.ts`) backs `buses.byLine`:
 an entry serves callers while in flight, plus a TTL measured from **settlement** — timing it
 from the start deduplicates nothing when the queue is the reason the work is slow.
 

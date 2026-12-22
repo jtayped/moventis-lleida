@@ -201,8 +201,8 @@ const StopDetails = ({
       // list only ever shrinks — `now` ticks every 30s and past arrivals are
       // filtered out — until it claims the stop has no schedules at all.
       refetchInterval: 30_000,
-      // Nothing to keep fresh while the phone is in a pocket, and every poll is
-      // a live Moventis request per route on the stop.
+      // Nothing to keep fresh while the phone is in a pocket, and a poll can
+      // cost a live Moventis request.
       refetchIntervalInBackground: false,
     },
   );

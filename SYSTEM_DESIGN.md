@@ -96,7 +96,7 @@ All interaction with the Moventis API is contained in `packages/api/src/lib/stop
 - Unknown errors → log to console, return `null`.
 - Never use a single catch-all that makes different failure modes indistinguishable.
 
-**Multi-route stops:** `getStopSchedule` is called once per route and results are merged with `Promise.all`. Never call it with only `routes[0]` when a stop may belong to multiple routes.
+**Multi-route stops:** one answer lists every line at the stop, so `lib/stop-boards.ts` asks once, about a running route.
 
 ### 3.4 Validation at the API Boundary
 

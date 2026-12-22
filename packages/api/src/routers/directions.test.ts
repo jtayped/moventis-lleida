@@ -36,7 +36,13 @@ const stop = (id: string) => {
 
 function fakeDb(rows = true) {
   return {
-    stop: { findMany: vi.fn().mockResolvedValue(stops) },
+    stop: {
+      findMany: vi.fn().mockResolvedValue(stops),
+      // What a stop board reads to choose the route to ask Moventis about.
+      findUnique: vi.fn().mockResolvedValue({
+        routes: [{ externalId: "133", operatingDays: [] }],
+      }),
+    },
     route: {
       findMany: vi.fn().mockResolvedValue([
         {
@@ -161,7 +167,9 @@ describe("directions.plan", () => {
         new Date("2026-10-05T05:17:00Z").getTime(),
       );
       // It asked, through the batch lane, before falling back.
-      expect(mockedSchedule).toHaveBeenCalledWith("10244", "133", "batch");
+      expect(mockedSchedule).toHaveBeenCalledWith("10244", "133", {
+        priority: "batch",
+      });
     }),
   );
 

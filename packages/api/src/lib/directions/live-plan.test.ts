@@ -54,12 +54,20 @@ const listing = (minutes: number[]): Schedules => [
   },
 ];
 
+const db = {
+  stop: {
+    findUnique: () =>
+      Promise.resolve({ routes: [{ externalId: "xa", operatingDays: [] }] }),
+  },
+} as never;
+
 const input = (departAt: number, now = departAt) => ({
   from: point("a"),
   to: point("c"),
   departAt,
   serviceDate: DAY,
   now,
+  db,
 });
 
 afterEach(() => {
@@ -87,7 +95,7 @@ describe("planLive", () => {
       // Not listed at c in time: the boarding delay, carried forward.
       alight: { sec: hm(10, 13), live: true },
     });
-    expect(mocked).toHaveBeenCalledWith("a", "xa", "batch");
+    expect(mocked).toHaveBeenCalledWith("a", "xa", { priority: "batch" });
   });
 
   it("asks nothing for a plan beyond the live horizon", async () => {
