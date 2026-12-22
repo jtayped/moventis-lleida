@@ -432,7 +432,7 @@ export const BusFinderProvider = ({
   });
 
   const value = {
-    routes: routes as Line[],
+    routes,
     stops,
     selectedRoutes,
     isLoadingStops,
