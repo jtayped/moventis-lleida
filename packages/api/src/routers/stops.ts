@@ -82,7 +82,9 @@ async function findStop(db: Db, externalId: string) {
     // The `deletedAt: null` extension only covers `findMany`, so an included
     // relation comes back unfiltered: without this, a withdrawn route is still
     // probed against Moventis on every open of the stop.
-    include: { routes: { where: { deletedAt: null } } },
+    // Without the geometry, which the map loads per line and which would be most
+    // of the answer.
+    include: { routes: { where: { deletedAt: null }, omit: { path: true } } },
   });
 
   if (!stop) throw new TRPCError({ code: "NOT_FOUND" });

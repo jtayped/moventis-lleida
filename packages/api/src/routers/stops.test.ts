@@ -157,6 +157,22 @@ describe("stops.get", () => {
     expect(mockedSchedule).toHaveBeenCalledTimes(2);
   });
 
+  it("leaves the route geometry out of the answer", async () => {
+    mockedSchedule.mockResolvedValue([]);
+    const { findUnique, call, callTimetable } = stopCaller(twoRouteStop, [
+      timetableRow({ code: "1", externalId: "101" }),
+    ]);
+
+    await call({ externalId: "10211" });
+    await callTimetable({ externalId: "10211" });
+
+    expect(findUnique).toHaveBeenCalledTimes(2);
+    for (const [args] of findUnique.mock.calls)
+      expect(args).toMatchObject({
+        include: { routes: { omit: { path: true } } },
+      });
+  });
+
   it("names the routes whose live fetch failed", async () => {
     mockedSchedule.mockImplementation((_stop, routeExt) =>
       Promise.resolve(routeExt === "101" ? null : scheduleFor("9", "137")),
