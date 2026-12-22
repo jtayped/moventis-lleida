@@ -153,7 +153,7 @@ describe("boardsNeeded", () => {
     const shapes = journeyShapes(net, searchJourneys(net, input, 3600));
     expect(shapes).toHaveLength(1);
     expect(
-      boardsNeeded(net, shapes).map((b) => net.stops[b.stop]!.externalId),
+      boardsNeeded(net, shapes).map((stop) => net.stops[stop]!.externalId),
     ).toEqual(["a", "c", "d"]);
   });
 });

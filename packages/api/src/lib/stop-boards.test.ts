@@ -17,7 +17,26 @@ import {
 } from "./stop-boards";
 
 const mocked = vi.mocked(getStopSchedule);
-const schedules: Schedules = [];
+const schedules: Schedules = [
+  {
+    externalLineId: "129",
+    lineCode: "1",
+    lineName: "x",
+    selected: true,
+    incidencias: null,
+    journeys: [],
+  },
+];
+const db = {
+  stop: {
+    findUnique: () =>
+      Promise.resolve({
+        routes: [{ externalId: "129", operatingDays: [] }],
+      }),
+  },
+} as never;
+const read = (priority: "high" | "batch" | "low" = "batch") =>
+  fetchStopBoard(db, "10211", priority);
 
 afterEach(() => {
   vi.useRealTimers();
@@ -28,42 +47,83 @@ afterEach(() => {
 describe("fetchStopBoard", () => {
   it("shares one request between callers, in flight and while fresh", async () => {
     mocked.mockResolvedValue(schedules);
-    const [a, b] = await Promise.all([
-      fetchStopBoard("10211", "129", "batch"),
-      fetchStopBoard("10211", "134", "batch"),
-    ]);
-    const c = await fetchStopBoard("10211", "129", "batch");
+    const [a, b] = await Promise.all([read(), read()]);
+    const c = await read();
     expect(a).toBe(b);
     expect(c).toBe(a);
     expect(mocked).toHaveBeenCalledTimes(1);
-    expect(mocked).toHaveBeenCalledWith("10211", "129", "batch");
+    expect(mocked).toHaveBeenCalledWith("10211", "129", { priority: "batch" });
   });
 
   it("asks again once the board is no longer fresh", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     mocked.mockResolvedValue(schedules);
-    await fetchStopBoard("10211", "129", "batch");
+    await read();
     vi.setSystemTime(Date.now() + BOARD_FRESH_MS);
-    await fetchStopBoard("10211", "129", "batch");
+    await read();
     expect(mocked).toHaveBeenCalledTimes(2);
   });
 
   it("keeps no failure, and keeps the last good board for a fallback", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     mocked.mockResolvedValueOnce(schedules);
-    const good = await fetchStopBoard("10211", "129", "batch");
+    const good = await read();
 
     vi.setSystemTime(Date.now() + BOARD_FRESH_MS);
     mocked.mockResolvedValueOnce(null);
-    expect(await fetchStopBoard("10211", "129", "batch")).toBeNull();
+    expect(await read()).toBeNull();
     // Still the last answer, for a plan whose fresh request failed...
     expect(recentStopBoard("10211")).toBe(good);
     // ...and the failure was not kept: the next caller asks again.
     mocked.mockRejectedValueOnce(new Error("shape changed"));
-    expect(await fetchStopBoard("10211", "129", "batch")).toBeNull();
+    await expect(read()).rejects.toThrow("shape changed");
     expect(mocked).toHaveBeenCalledTimes(3);
 
     vi.setSystemTime(good!.fetchedAt + BOARD_STALE_MS);
     expect(recentStopBoard("10211")).toBeNull();
+  });
+
+  it("asks a second route after a quick failure, not after a timeout", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const twoRoutes = {
+      stop: {
+        findUnique: () =>
+          Promise.resolve({
+            routes: [
+              { externalId: "129", operatingDays: [] },
+              { externalId: "130", operatingDays: [] },
+            ],
+          }),
+      },
+    } as never;
+
+    mocked.mockResolvedValue(null);
+    expect(await fetchStopBoard(twoRoutes, "10211", "high")).toBeNull();
+    expect(mocked).toHaveBeenCalledTimes(2);
+
+    mocked.mockClear();
+    mocked.mockImplementation(() => {
+      vi.setSystemTime(Date.now() + 8_000);
+      return Promise.resolve(null);
+    });
+    expect(await fetchStopBoard(twoRoutes, "10211", "high")).toBeNull();
+    expect(mocked).toHaveBeenCalledTimes(1);
+  });
+
+  it("raises a pending request to the priority of whoever joins it", async () => {
+    let answer!: (value: Schedules) => void;
+    mocked.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+
+    const pin = read("low");
+    await vi.waitFor(() => expect(mocked).toHaveBeenCalled());
+    const tap = read("high");
+    const plan = read("batch");
+
+    // The queue holds this same ticket, so raising it moves the request.
+    expect(mocked.mock.calls[0]![2]).toEqual({ priority: "high" });
+    answer(schedules);
+    expect(await tap).toBe(await pin);
+    expect(await plan).toBe(await pin);
+    expect(mocked).toHaveBeenCalledTimes(1);
   });
 });

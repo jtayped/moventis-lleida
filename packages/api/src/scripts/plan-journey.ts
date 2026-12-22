@@ -109,6 +109,7 @@ async function main() {
         ...input,
         serviceDate,
         now: serviceSecondOf(serviceDate, now),
+        db,
       });
   const planned = performance.now();
 

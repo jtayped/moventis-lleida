@@ -221,3 +221,58 @@ describe("ThrottledQueue priority lanes", () => {
     vi.useRealTimers();
   });
 });
+
+describe("ThrottledQueue.promote", () => {
+  function recorder() {
+    const queue = new ThrottledQueue(5);
+    const t0 = Date.now();
+    const started: [string, number][] = [];
+    const task = (name: string) => () => {
+      started.push([name, Date.now() - t0]);
+      return Promise.resolve(name);
+    };
+    return { queue, started, task };
+  }
+
+  it("moves a queued task up, dispatches it once and keeps the rate", async () => {
+    const { queue, started, task } = recorder();
+    const ticket = { priority: "low" as const };
+
+    void queue.schedule(task("pin-a"), "low");
+    void queue.schedule(task("pin-b"), "low");
+    const tapped = queue.schedule(task("tapped"), ticket);
+    void queue.schedule(task("plan"), "batch");
+    queue.promote(ticket, "high");
+
+    await vi.advanceTimersByTimeAsync(2000);
+
+    await expect(tapped).resolves.toBe("tapped");
+    expect(started).toEqual([
+      ["pin-a", 0],
+      ["tapped", 200],
+      ["plan", 400],
+      ["pin-b", 600],
+    ]);
+  });
+
+  it("leaves a started task alone and never lowers a priority", async () => {
+    const { queue, started, task } = recorder();
+    const running = { priority: "low" as const };
+    const waiting = { priority: "high" as const };
+
+    void queue.schedule(task("running"), running);
+    void queue.schedule(task("waiting"), waiting);
+    void queue.schedule(task("next"));
+    await vi.advanceTimersByTimeAsync(0);
+    queue.promote(running, "high");
+    queue.promote(waiting, "low");
+
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(started.map(([name]) => name)).toEqual([
+      "running",
+      "waiting",
+      "next",
+    ]);
+  });
+});

@@ -49,6 +49,8 @@ export interface LivePlanInput extends PlanInput {
   serviceDate: string;
   /** Now, in service seconds. */
   now: number;
+  /** Where the stop boards look up which lines to ask about. */
+  db: Parameters<typeof fetchStopBoard>[0];
 }
 
 export interface LivePlan {
@@ -86,6 +88,7 @@ export async function planLive(
       ...[...found].sort((a, b) => a.arriveAt - b.arriveAt),
     ]).slice(0, MAX_SHAPES);
     const listings = await loadListings(
+      input.db,
       network,
       input.serviceDate,
       boardsNeeded(network, shapes).slice(0, MAX_BOARDS),
@@ -112,9 +115,10 @@ export async function planLive(
 }
 
 async function loadListings(
+  db: LivePlanInput["db"],
   network: Network,
   serviceDate: string,
-  stops: { stop: number; routeId: string }[],
+  stops: number[],
   deadlineMs: number,
 ): Promise<Map<number, LiveListing>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -123,11 +127,12 @@ async function loadListings(
   });
   try {
     const boards = await Promise.all(
-      stops.map(async ({ stop, routeId }) => {
+      stops.map(async (stop) => {
         const externalId = network.stops[stop]!.externalId;
-        const line = network.lines.get(routeId)!;
         const board = await Promise.race([
-          fetchStopBoard(externalId, line.externalId, "batch"),
+          // A changed response shape is logged where it is parsed; here it
+          // is the same as no answer, and the timetable stands in.
+          fetchStopBoard(db, externalId, "batch").catch(() => null),
           expired,
         ]);
         return {
