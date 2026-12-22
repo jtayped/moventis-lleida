@@ -16,7 +16,7 @@ one map id, two style variants:
 
 a map id can carry one style per colour scheme. the app never swaps map ids: it passes `colorScheme: "LIGHT" | "DARK"` (from `resolvedTheme`) and google picks the matching variant. `colorScheme` is fixed at map construction, so the map is recreated when the theme flips rather than restyled in place.
 
-the app passes `renderingType: "VECTOR"`, which is what production has always run; the attached styles apply under it. if you ever test a rendering change, do it in a visible tab — a hidden tab stalls both webgl and raster tiles and looks like the style not applying.
+the app passes `renderingType: "VECTOR"`, which is what production runs; the attached styles apply under it. if you ever test a rendering change, do it in a visible tab — a hidden tab stalls both webgl and raster tiles and looks like the style not applying.
 
 ## why it works this way
 
@@ -66,7 +66,7 @@ these come from the console's own import validator, which is the authoritative s
 
 ### step 4 is not optional
 
-**a style variant that exists but is not attached to the map id does nothing, and fails silently.** the sdk does not warn, error, or fall back to the other variant — it serves google's stock basemap for that colour scheme, points of interest and all. that is exactly how the dark map shipped broken: `dark.json` was imported as a style, but never associated with the map id under map management, so every dark-mode visitor got google's default dark basemap while light mode looked correct.
+**a style variant that exists but is not attached to the map id does nothing, and fails silently.** the sdk does not warn, error, or fall back to the other variant — it serves google's stock basemap for that colour scheme, points of interest and all. one theme can look correct while every visitor on the other gets google's default basemap.
 
 so after importing a variant, check both:
 

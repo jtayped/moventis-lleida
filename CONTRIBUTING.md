@@ -1,20 +1,6 @@
 # contributing
 
-Short form of how this repo is worked on. AGENTS.md is the long form: architecture, the traps that have already bitten, and the reasoning behind the odd-looking parts.
-
-## the shape of the repo
-
-pnpm + Turborepo workspace.
-
-| path              | what it is                                                   |
-| ----------------- | ------------------------------------------------------------ |
-| `apps/web`        | Next.js 15 app: the map, the stop drawer, the settings panel |
-| `apps/scraper`    | nightly job that discovers lines, stops and operating days   |
-| `apps/expo`       | React Native shell, early stage                              |
-| `packages/api`    | tRPC routers and all business logic                          |
-| `packages/db`     | Prisma client and schema                                     |
-| `packages/shared` | types, Zod schemas, constants and pure geometry helpers      |
-| `tooling/*`       | shared ESLint and TypeScript configs                         |
+How this repo is worked on.
 
 ## getting it running
 
@@ -37,14 +23,15 @@ CI runs these on every pull request, so a green local run is normally a green pi
 pnpm lint
 pnpm typecheck
 pnpm test
+pnpm format:check
 pnpm build --filter=@moventis/web
 ```
 
 Notes:
 
 - `pnpm test` is deterministic: no network, no database. The Moventis API canary is `pnpm test:live`, opt-in, and never runs in CI.
-- CI also builds both Dockerfiles. Production runs `docker compose build` from them, so a Dockerfile that stops building is a broken deploy that `pnpm build` alone cannot catch.
-- `pnpm format:check` exists but is not enforced yet. Run `pnpm format:write` on the files you touch.
+- CI also builds both Dockerfiles. A release builds the production images from them, and `pnpm build` alone does not catch a Dockerfile that stops building.
+- `pnpm format:write` fixes what `format:check` reports.
 
 ## branches and pull requests
 
@@ -69,4 +56,4 @@ Merging to `main` deploys. Nothing else does. `docs/deployment.md` explains the 
 
 ## comments and docs
 
-Comments explain the code, not the process that produced it: no ticket numbers, no plan names. When a change alters a command, a package, or how data flows, update AGENTS.md in the same pull request. It carries a maintenance note at the top saying what does and does not belong there.
+Comments explain the code, not the process that produced it: no ticket numbers, no plan names. The code is the source of truth, so explain it in a comment next to it, not in a separate document.

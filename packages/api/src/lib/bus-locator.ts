@@ -121,6 +121,9 @@ export type ProbeFn = (stopExternalId: string) => Promise<ProbeResult | null>;
  * until they are single stop segments or `refineProbes` more probes are spent.
  * A 28-stop loop with three buses costs 7 + ~6 probes; a variant with no bus
  * costs the coarse pass only.
+ *
+ * Probes share the Moventis throttle with the stop drawer, so a bigger budget
+ * makes every drawer slower.
  */
 export interface ProbeBudget {
   coarseSegments: number;

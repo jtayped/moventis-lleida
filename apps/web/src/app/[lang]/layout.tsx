@@ -93,6 +93,7 @@ export default async function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <JsonLd data={websiteJsonLd(lang)} />
       </head>
+      {/* Visual only: crawlers read the source, so copy is written lowercase. */}
       <body className="lowercase">
         <LangProvider value={lang}>
           <RootProviders>{children}</RootProviders>

@@ -24,5 +24,4 @@ Re-capture with one throttled request per stop and record `capturedAt` as the re
 instant; keep the bodies untouched.
 
 If the live API shape changes, re-capture a realistic fixture and update the parser
-
-- schemas; the `*.live.test.ts` canary is what tells you it drifted.
+and schemas; the `*.live.test.ts` canary is what tells you it drifted.

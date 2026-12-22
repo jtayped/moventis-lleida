@@ -7,6 +7,8 @@ const createPrismaClient = () =>
         ? ["query", "error", "warn"]
         : ["error"],
   }).$extends({
+    // Soft delete is filtered in findMany only, and never in an included
+    // relation. Pass `deletedAt: undefined` to get deleted rows too.
     query: {
       route: {
         async findMany({ args, query }) {

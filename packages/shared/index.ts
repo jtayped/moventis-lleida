@@ -1,3 +1,6 @@
+// The scraper imports this package at runtime under tsx, so package.json has to
+// keep "type": "module". As CommonJS these `export *` lines expose no named
+// exports to it.
 export * from "./src/constants/lleida";
 
 export * from "./src/lib/geo";
