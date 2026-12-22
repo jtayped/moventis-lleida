@@ -12,7 +12,9 @@ import { api } from "@/trpc/react";
 import { useBusFinder } from "@/context/buses";
 import { useColorByLine } from "@/hooks/use-color-by-line";
 import { useSettings } from "@/hooks/use-settings";
+import { soonestByLine } from "@moventis/shared";
 import { getZoomBucket } from "@/lib/zoom-buckets";
+import { freshFor } from "@/lib/stop-live";
 import { ETA_REFETCH_MS, MAX_ETA_STOPS } from "@/lib/stop-etas";
 
 /** The one bus a pin names, already chosen out of everything due at the stop. */
@@ -44,7 +46,8 @@ export function useStopEtas(): Map<string, StopEta> {
  */
 export function StopEtasProvider({ children }: { children: React.ReactNode }) {
   const map = useMap();
-  const { stops, preferidesStops, selectedRoutes } = useBusFinder();
+  const { stops, preferidesStops, selectedRoutes, selectedStopId } =
+    useBusFinder();
   const colorByLine = useColorByLine();
   const { settings, hydrated } = useSettings();
 
@@ -108,26 +111,38 @@ export function StopEtasProvider({ children }: { children: React.ReactNode }) {
       .map((s) => s.externalId);
   }, [enabled, camera, stops, preferidesStops]);
 
-  // One query per stop, like `useLineBuses` does per line. The client's
-  // `httpBatchStreamLink` sends them as a single HTTP request and streams each
-  // result back as it settles, so the pills appear one at a time instead of all
-  // at once — progressive loading with no streaming procedure of its own.
+  // One query per stop, the same one the drawer reads, so opening a pinned stop
+  // has its times already. The client's `httpBatchStreamLink` sends them as a
+  // single HTTP request and streams each result back as it settles, so the
+  // pills appear one at a time instead of all at once.
   const queries = api.useQueries((t) =>
     visibleIds.map((externalId) =>
-      t.stops.nextArrivals(
+      t.stops.get(
         { externalId },
         {
           refetchInterval: ETA_REFETCH_MS,
-          staleTime: ETA_REFETCH_MS - 15_000,
+          staleTime: freshFor(ETA_REFETCH_MS - 15_000),
           refetchOnWindowFocus: false,
           // A stop that failed is a pin with no pill, and the next interval tick
           // asks again anyway. Retrying now would only lengthen the queue that
           // is the likeliest reason it failed.
           retry: false,
+          // Nobody asked for these stops, except the one the drawer is on.
+          trpc: {
+            context: { lowPriority: externalId !== selectedStopId },
+          },
         },
       ),
     ),
   );
+
+  // A bus passes without any query changing, and its pill has to go then.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    const id = setInterval(() => setTick((t) => t + 1), 10_000);
+    return () => clearInterval(id);
+  }, [enabled]);
 
   const etas = useMemo(() => {
     const selected = new Set<string>(selectedRoutes);
@@ -141,7 +156,7 @@ export function StopEtasProvider({ children }: { children: React.ReactNode }) {
       // only where this stop actually serves one: a saved stop off every
       // selected line would otherwise show nothing at all, when "the next bus
       // here" is exactly what someone saved it to see.
-      const lines = query.data.lines;
+      const lines = soonestByLine(query.data.schedules, Date.now());
       const preferred = lines.filter((l) => selected.has(l.lineCode));
       const next = (preferred.length > 0 ? preferred : lines)[0];
       if (!next) return;

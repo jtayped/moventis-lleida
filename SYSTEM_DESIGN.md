@@ -163,7 +163,7 @@ The app uses a two-tier fetching strategy:
 | ----------------------------- | -------------------------------------------- | -------------------------------- |
 | Routes (static)               | RSC in `page.tsx`                            | Next.js `unstable_cache`, 1 week |
 | Stops (semi-static, filtered) | Client via tRPC `useQuery`                   | TanStack Query, 30 s stale       |
-| Stop schedules (real-time)    | Client via tRPC `useQuery` on stop selection | No cache (`staleTime: 0`)        |
+| Stop schedules (real-time)    | Client via tRPC `useQuery` on stop selection | One entry per stop, 30 s fresh   |
 
 **Rules:**
 
@@ -173,7 +173,7 @@ The app uses a two-tier fetching strategy:
   enabled: debouncedSelectedRoutes.length > 0 ||
     debouncedQuery.trim().length > 0;
   ```
-- Real-time queries (`stops.get`) set `staleTime: 0` and `refetchInterval` appropriate to the update frequency of the underlying data (suggest 30 s for arrival times).
+- Real-time queries (`stops.get`) set a `staleTime` counted from the board's age and `refetchInterval` appropriate to the update frequency of the underlying data (suggest 30 s for arrival times).
 
 ### 5.2 State Management
 

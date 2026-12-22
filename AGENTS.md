@@ -204,7 +204,7 @@ The bar's footprint is `--nav-height` in `globals.css` (`4rem` plus the safe-are
 
 Each arrival card says how far that bus has slipped from the first time we listed it (`▲ +2 min` / `▼ −1 min`). Moventis gives no vehicle id, so `packages/shared/src/lib/arrival-drift.ts` matches one refresh's arrivals against the previous ones by order and proximity alone; a track's baseline is its first prediction, and one first seen as a timetable time keeps that printed time, so going live reads as "live minus timetable".
 
-`apps/web/src/hooks/use-arrival-drift.ts` keeps the tracks per journey in a **module-level** store keyed by `Stop.externalId` — a ref would reset every baseline each time the drawer closed — and advances exactly once per `dataUpdatedAt`, which is what makes calling it from a `useMemo` safe under StrictMode. Feed it the _unfiltered_ `details.schedules`: hiding already-past times from the alignment reads as a bus vanishing on every refresh. The toggle is `arrivalDrift` in `useSettings`, on by default.
+`apps/web/src/hooks/use-arrival-drift.ts` keeps the tracks per journey in a **module-level** store keyed by `Stop.externalId` — a ref would reset every baseline each time the drawer closed — and advances exactly once per stop board (`fetchedAt`), which is what makes calling it from a `useMemo` safe under StrictMode. Feed it the _unfiltered_ `details.schedules`: hiding already-past times from the alignment reads as a bus vanishing on every refresh. The toggle is `arrivalDrift` in `useSettings`, on by default.
 
 ### Live bus positions
 
@@ -232,14 +232,14 @@ listeners and three different capped sets.
 
 Three things are load-bearing and not visible in the code:
 
-- **`stops.nextArrivals` costs one upstream request per stop, not one per route.**
+- **A pin's `stops.get` costs one upstream request per stop, not one per route.**
   `GetTiemposParada` answers with every line serving the stop whatever route id the URL
   names, so this asks once. `schedule-contract.test.ts` pins that against the two recorded snapshots; if it ever
   stops holding, stops show only some of their lines. The route it asks about is a running one
   where possible, because a dormant line's id answers the `{"idLinea":"N"}`
   sentinel and a stop served by a running line would report nothing.
 - **The cap is not what protects the drawer — the priority lane is.** `ThrottledQueue` has
-  three lanes: `nextArrivals` is the only caller that passes `"low"`, `directions.plan` the
+  three lanes: a pin's request (the `x-low-priority` header) is the only one that runs as `"low"`, `directions.plan` the
   only one that passes `"batch"` (between the two, so a plan never delays a tap), and
   everything else defaults to `"high"` and keeps its old behaviour. Capping alone was tried first and is not
   sufficient: with 15 legitimate prefetches queued FIFO ahead of a tap, 7 of 11 drawer opens
