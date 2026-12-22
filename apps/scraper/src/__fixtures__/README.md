@@ -1,6 +1,6 @@
 # Scraper fixtures
 
-Recorded Moventis responses that pin the shape of every JSON feed the scraper parses, so `src/lib/schemas.ts` and `src/lib/api.ts` can be tested without the network. `docs/moventis-api.md` documents every field.
+Recorded Moventis responses that pin the shape of every JSON feed the scraper parses, so `src/lib/schemas.ts` and `src/lib/api.ts` can be tested without the network.
 
 All of them were recorded on 2026-10-03 between 18:36 and 18:38 CEST with one sequential request each. Big arrays are trimmed and every key is kept: a trimmed `TrayectosDet` keeps the first two stops plus the first and last stop of each segment, so the `SECUENCIA` values skip.
 

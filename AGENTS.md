@@ -120,9 +120,21 @@ Defined in `packages/api`, consumed by both RSC (via `apps/web/src/trpc/server.t
 - `directions.plan` — bus itineraries between two points (see Directions), timed from Moventis's live boards: up to 12 requests in the queue's `"batch"` lane, so it answers in a second or a few. It throws `PRECONDITION_FAILED` when the day has no stored timetable rather than returning an empty list, for the same reason `stops.get` throws on a full outage.
 - `content.lines` / `content.line` / `content.stops` / `content.stop` — the line and stop pages' data (`packages/api/src/routers/content.ts`), from the database only: timetables come through `readStoredTimetable` and `lib/timetable-views.ts`, cached for an hour and keyed by Lleida's date. Nothing here calls Moventis, so a crawler fetching every page never reaches the 5 req/s throttle.
 
+### Moventis API
+
+Undocumented endpoints behind the official site, `https://www.moventis.es`. No authentication and no published rate limit, so keep the request rate low. The Zod schemas and recorded fixtures are the reference for response fields; check a live response before relying on anything they do not cover.
+
+- `/es/moventis/es/lines`: the line feed, one row per line per operating day, for every city. Lleida is `ID_ZONA` `"2"`.
+- `/api/json/GetTrayectos/{line}/{YYYYMMDD}`: a line's variants and their stops on one date.
+- `/api/json/GetKMLs/{line}/{segment}`: one segment's geometry, as KML.
+- `/api/json/GetParadas/{line}/{segment}/{YYYYMMDD}/0`: one segment's full timetable for a date.
+- `/api/json/GetTiemposParada/es/{stop}/{line}/0`: the next arrivals of every line at a stop, live and scheduled. Naming a line that does not run that day returns an `idLinea: "N"` stub for the whole stop.
+
+`{line}` and `{stop}` are `Route.externalId` and `Stop.externalId`; `{segment}` is an element of `RouteVariant.trayectoIds`.
+
 ### Scraper Line Discovery (`apps/scraper`)
 
-`docs/moventis-api.md` documents every Moventis endpoint and field we know of, and `docs/sources.md` lists the external sources with their terms. Read them before touching anything that parses a Moventis response.
+`docs/sources.md` lists the external sources with their terms.
 
 The line feed (`/es/moventis/es/lines`) **stopped listing the Lleida zone on 2026-08-02** while every per-line endpoint kept serving Lleida data; it was back by 2026-10-03. Do not treat the feed as the authority on whether the network exists.
 
