@@ -15,9 +15,16 @@ import { unstable_cache } from "next/cache";
  */
 const ROUTE_DATA_TTL_S = 60 * 60;
 
+// Selected fields only: the whole list is inlined into the map page's HTML, so
+// geometry would weigh down every visit. It is served per line by `getPath`.
 const getCachedRoutes = unstable_cache(
-  async () => db.route.findMany({ where: { deletedAt: null } }),
-  ["all-bus-routes"],
+  async () =>
+    db.route.findMany({
+      where: { deletedAt: null },
+      select: { id: true, code: true, name: true, color: true },
+    }),
+  // Versioned for the same reason as `route-variant-stops-v2` below.
+  ["all-bus-routes-v2"],
   { revalidate: ROUTE_DATA_TTL_S },
 );
 
