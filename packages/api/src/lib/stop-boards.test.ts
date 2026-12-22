@@ -83,6 +83,33 @@ describe("fetchStopBoard", () => {
     expect(recentStopBoard("10211")).toBeNull();
   });
 
+  it("asks a second route after a quick failure, not after a timeout", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const twoRoutes = {
+      stop: {
+        findUnique: () =>
+          Promise.resolve({
+            routes: [
+              { externalId: "129", operatingDays: [] },
+              { externalId: "130", operatingDays: [] },
+            ],
+          }),
+      },
+    } as never;
+
+    mocked.mockResolvedValue(null);
+    expect(await fetchStopBoard(twoRoutes, "10211", "high")).toBeNull();
+    expect(mocked).toHaveBeenCalledTimes(2);
+
+    mocked.mockClear();
+    mocked.mockImplementation(() => {
+      vi.setSystemTime(Date.now() + 8_000);
+      return Promise.resolve(null);
+    });
+    expect(await fetchStopBoard(twoRoutes, "10211", "high")).toBeNull();
+    expect(mocked).toHaveBeenCalledTimes(1);
+  });
+
   it("raises a pending request to the priority of whoever joins it", async () => {
     let answer!: (value: Schedules) => void;
     mocked.mockReturnValue(new Promise((resolve) => (answer = resolve)));

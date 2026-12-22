@@ -49,6 +49,12 @@ const NIGHT_SERVICE_END_HOUR = 6;
 /** Enough to get past a line the calendar is wrong about, on either day. */
 const MAX_ATTEMPTS = 3;
 
+/**
+ * A failure this late is Moventis hanging, and another route would hang too.
+ * The drawer shows the timetable only once this request has failed.
+ */
+const RETRY_WITHIN_MS = 3_000;
+
 const latest = new Map<string, StopBoard>();
 const inflight = new Map<
   string,
@@ -80,8 +86,8 @@ function askingOrder<R extends { operatingDays: { date: Date }[] }>(
 
 /**
  * Asks Moventis for the stop. An empty answer or a failed request moves on to
- * the next route; a second failure gives up, so an outage costs two timeouts
- * at most. Null when nothing was listed and a request failed, because the
+ * the next route, but a slow failure or a second one gives up, so an outage
+ * costs one timeout. Null when nothing was listed and a request failed, because the
  * failed one may have been the one with the buses.
  */
 async function askMoventis(
@@ -116,7 +122,9 @@ async function askMoventis(
       ticket,
     );
     if (schedules?.length) return schedules;
-    if (!schedules && ++failures === 2) break;
+    if (schedules) continue;
+    failures++;
+    if (failures === 2 || Date.now() - now.getTime() > RETRY_WITHIN_MS) break;
   }
   return failures ? null : [];
 }
