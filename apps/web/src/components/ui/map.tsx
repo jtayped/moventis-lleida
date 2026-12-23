@@ -1,7 +1,7 @@
 "use client";
 import React, { useRef, useState } from "react";
 import { APIProvider, Map } from "@vis.gl/react-google-maps";
-import { env } from "@/env";
+import { MAPS_API_KEY } from "@/lib/public-env";
 import { Button } from "@/components/ui/button";
 import { useLang } from "@/i18n/lang-context";
 import { mapCopy } from "@/i18n/copy/map";
@@ -103,7 +103,6 @@ const MapComponent = ({
   children,
 }: MapComponentProps) => {
   const t = mapCopy[useLang()].ui;
-  const apiKey = env.NEXT_PUBLIC_MAPS_API_KEY;
 
   // Where the map was last looking. Lives out here, in the component the
   // `key` below does *not* remount, so a theme flip recreates the map on the
@@ -133,7 +132,7 @@ const MapComponent = ({
 
   return (
     <div className={className}>
-      <APIProvider apiKey={apiKey} onError={() => setLoadFailed(true)}>
+      <APIProvider apiKey={MAPS_API_KEY} onError={() => setLoadFailed(true)}>
         <Map
           // `colorScheme` (like `mapId` and `renderingType`) is fixed at
           // creation time in the underlying Maps JS SDK — changing the prop in

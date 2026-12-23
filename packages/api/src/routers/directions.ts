@@ -67,6 +67,7 @@ export const directionsRouter = createTRPCRouter({
         departAt,
         serviceDate,
         now: serviceSecondOf(serviceDate, new Date(now)),
+        db: ctx.db,
       });
       const context = { serviceDate, from: input.from, to: input.to };
       return {

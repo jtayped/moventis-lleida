@@ -120,12 +120,11 @@ describe("API response contract", () => {
 });
 
 /**
- * `stops.nextArrivals` spends **one** request per stop, where `stops.get` fans
- * out over the stop's routes. That is only sound because the upstream response
- * does not depend on which route it was asked about — and nothing in the URL
- * says so. If Moventis ever starts filtering the response to the requested
- * line, this is the test that says so, before a map full of pins quietly starts
- * under-reporting.
+ * A stop board (`stop-boards.ts`) spends **one** request per stop, however many
+ * lines serve it. That is only sound because the upstream response does not
+ * depend on which route it was asked about — and nothing in the URL says so. If
+ * Moventis ever starts filtering the response to the requested line, this is the
+ * test that says so, before stops quietly start leaving lines out.
  */
 describe("GetTiemposParada is per-stop, not per-route", () => {
   const byRoute130 = loadFixture("line-2-loop-snapshot.json") as LineCapture;

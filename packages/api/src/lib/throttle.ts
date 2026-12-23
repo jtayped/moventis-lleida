@@ -38,9 +38,24 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  */
 export type QueuePriority = "high" | "batch" | "low";
 
+/**
+ * A priority that can still be raised. Every request scheduled with the same
+ * ticket moves together, see {@link ThrottledQueue.promote}.
+ */
+export interface QueueTicket {
+  priority: QueuePriority;
+}
+
+const RANK: Record<QueuePriority, number> = { high: 0, batch: 1, low: 2 };
+
+interface Task {
+  ticket: QueueTicket;
+  start: () => void;
+}
+
 export class ThrottledQueue {
   private readonly intervalMs: number;
-  private readonly lanes: Record<QueuePriority, (() => void)[]> = {
+  private readonly lanes: Record<QueuePriority, Task[]> = {
     high: [],
     batch: [],
     low: [],
@@ -55,10 +70,11 @@ export class ThrottledQueue {
 
   schedule<T>(
     fn: () => Promise<T>,
-    priority: QueuePriority = "high",
+    priority: QueuePriority | QueueTicket = "high",
   ): Promise<T> {
+    const ticket = typeof priority === "string" ? { priority } : priority;
     return new Promise<T>((resolve, reject) => {
-      this.lanes[priority].push(() => {
+      const start = () => {
         // Settle the caller from the task itself, so the dispatch loop never
         // awaits `fn` and the next start is not held back by this one.
         try {
@@ -66,9 +82,24 @@ export class ThrottledQueue {
         } catch (error) {
           reject(error instanceof Error ? error : new Error(String(error)));
         }
-      });
+      };
+      this.lanes[ticket.priority].push({ ticket, start });
       void this.dispatch();
     });
+  }
+
+  /**
+   * Raises the ticket's priority, for when someone now waits on work queued as
+   * speculative. Its queued request joins the back of the higher lane; a
+   * started one is unaffected. Never lowers.
+   */
+  promote(ticket: QueueTicket, priority: QueuePriority): void {
+    if (RANK[priority] >= RANK[ticket.priority]) return;
+    const lane = this.lanes[ticket.priority];
+    const moved = lane.filter((task) => task.ticket === ticket);
+    this.lanes[ticket.priority] = lane.filter((task) => task.ticket !== ticket);
+    this.lanes[priority].push(...moved);
+    ticket.priority = priority;
   }
 
   private async dispatch(): Promise<void> {
@@ -85,16 +116,16 @@ export class ThrottledQueue {
         // Re-read the lanes *after* the wait: something high-priority may have
         // arrived while this slot was ticking down, and it should take the slot
         // rather than watch a speculative fetch take it.
-        const start =
+        const task =
           this.lanes.high.shift() ??
           this.lanes.batch.shift() ??
           this.lanes.low.shift();
-        if (!start) break;
+        if (!task) break;
         // Anchor on `now` when the queue has been idle, so an idle period does
         // not bank credit for a burst of immediate starts.
         this.nextStartTime =
           Math.max(Date.now(), this.nextStartTime) + this.intervalMs;
-        start();
+        task.start();
       }
     } finally {
       this.dispatching = false;

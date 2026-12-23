@@ -1,43 +1,17 @@
 import z from "zod";
 import { createTRPCRouter, publicProcedure } from "../trpc";
 import type { Stop } from "@moventis/db";
-import { getStopSchedule } from "../lib/stop-schedule";
+import {
+  LOW_PRIORITY_HEADER,
+  readStoredTimetable,
+  type Schedules,
+} from "@moventis/shared";
+import { normalizeText } from "../lib/stop-schedule";
+import { fetchStopBoard } from "../lib/stop-boards";
 import { TRPCError } from "@trpc/server";
-import { SettleCache } from "../lib/settle-cache";
+import { upcomingSchedules } from "../lib/timetable-views";
 import { utcStartOfLocalDay } from "../lib/zoned-time";
 import type { createTRPCContext } from "../trpc";
-
-/** The soonest bus of one line at one stop. */
-export interface NextArrival {
-  lineCode: string;
-  arrivalTime: Date;
-  isRealTime: boolean;
-}
-
-/** Every line at one stop with a bus still due, soonest first. */
-export interface NextArrivals {
-  externalId: string;
-  lines: NextArrival[];
-}
-
-/**
- * How long one stop's next arrivals are shared between callers, measured from
- * settlement. Half the client's 60 s refetch interval, so a client's own
- * refresh always crosses a boundary and sees a fresh read, while several
- * viewers looking at the same street share one upstream request.
- */
-export const NEXT_ARRIVALS_TTL_MS = 30_000;
-
-/** ~500 stops in the network, and the viewport moves across them. */
-const nextArrivalsCache = new SettleCache<NextArrivals>(
-  NEXT_ARRIVALS_TTL_MS,
-  600,
-);
-
-/** Test hook: the module-level cache would otherwise leak between cases. */
-export function clearNextArrivalsCache(): void {
-  nextArrivalsCache.clear();
-}
 
 type Db = ReturnType<typeof createTRPCContext>["db"];
 
@@ -72,6 +46,88 @@ const toStopWithLines = ({
   ...stop,
   lineCodes: routes.map((r) => r.code),
 });
+
+/** One stop with the live lines serving it: what the drawer is about. */
+async function findStop(db: Db, externalId: string) {
+  const stop = await db.stop.findUnique({
+    where: { externalId },
+    // The `deletedAt: null` extension only covers `findMany`, so an included
+    // relation comes back unfiltered: without this, a withdrawn route is still
+    // listed on the stop.
+    // Without the geometry, which the map loads per line and which would be most
+    // of the answer.
+    include: { routes: { where: { deletedAt: null }, omit: { path: true } } },
+  });
+
+  if (!stop) throw new TRPCError({ code: "NOT_FOUND" });
+  return stop;
+}
+
+/** The stored timetable's next departures of these routes at one stop. */
+async function loadTimetableSchedules(
+  db: Db,
+  stopExternalId: string,
+  routeIds: string[],
+): Promise<Schedules> {
+  const now = new Date();
+  const today = utcStartOfLocalDay(now);
+  const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
+
+  const rows = await db.timetable.findMany({
+    where: {
+      routeId: { in: routeIds },
+      date: { in: [yesterday, today] },
+      stops: { has: stopExternalId },
+    },
+    select: {
+      trayectoId: true,
+      date: true,
+      stops: true,
+      trips: true,
+      unpaired: true,
+      route: {
+        select: {
+          externalId: true,
+          code: true,
+          name: true,
+          variants: { select: { description: true, trayectoIds: true } },
+        },
+      },
+    },
+  });
+
+  return upcomingSchedules(
+    stopExternalId,
+    rows.flatMap(({ route, ...row }) => {
+      const timetable = readStoredTimetable(row);
+      if (!timetable) return [];
+      const variant = route.variants.find((v) =>
+        v.trayectoIds.includes(row.trayectoId),
+      );
+      return [
+        {
+          line: route,
+          journey: normalizeText(variant?.description ?? route.name),
+          trayectoId: row.trayectoId,
+          date: row.date.toISOString().slice(0, 10),
+          timetable,
+        },
+      ];
+    }),
+    now,
+  );
+}
+
+/** Timetable entries, and which of the routes got one. */
+function withTimetable(routes: { code: string }[], timetable: Schedules) {
+  const covered = new Set(timetable.map((s) => s.lineCode));
+  const codes = routes.map((route) => route.code);
+  return {
+    schedules: timetable,
+    timetableRoutes: codes.filter((code) => covered.has(code)),
+    failedRoutes: codes.filter((code) => !covered.has(code)),
+  };
+}
 
 export const stopsRouter = createTRPCRouter({
   getByRoute: publicProcedure
@@ -126,9 +182,9 @@ export const stopsRouter = createTRPCRouter({
    * Bare stops for the saved-stops list (`preferides`), which the client holds as
    * `externalId`s in localStorage and has to resolve to coordinates on every load.
    *
-   * Deliberately database-only. `get` fires one live Moventis request per route
-   * serving the stop, so resolving N saved stops through it would push ~3N calls
-   * through the 5 req/s outbound throttle before the map can draw a single pin.
+   * Deliberately database-only. `get` asks Moventis about the stop it is given,
+   * so resolving N saved stops through it would push at least N calls through the
+   * 5 req/s outbound throttle before the map can draw a single pin.
    *
    * Soft-deleted stops are included, unlike every other stop query here: a saved
    * stop that leaves the network still has to render, or its pin becomes
@@ -151,23 +207,40 @@ export const stopsRouter = createTRPCRouter({
    * frontend puts in the `?stop=` URL param, so it has to stay stable across
    * database rebuilds (the scraper upserts stops by `externalId`).
    *
-   * `failedRoutes` carries the `code` of every route whose live fetch came back
-   * unavailable, so the client can say which lines are missing instead of showing
-   * a short timetable as if it were complete; if *every* route failed this throws
-   * instead, because an outage is not an empty timetable.
+   * The map pins and the drawer both read this, as one client cache entry per
+   * stop. A pin's request carries {@link LOW_PRIORITY_HEADER}: nobody asked for
+   * that stop, so it must never be why a tapped one waits.
+   *
+   * `fetchedAt` identifies the stop board the times come from and `ageMs` is how
+   * old it was when served, which a client can use whatever its clock says.
+   *
+   * One Moventis answer lists every line at the stop, so a line it leaves out
+   * has no arrivals rather than a failed fetch. If no route could be asked this
+   * throws: an outage is not an empty timetable, and the client may still hold
+   * live times that beat the printed ones. It asks `getFromTimetable` when it
+   * does not.
    */
   get: publicProcedure
     .input(z.object({ externalId: z.string() }))
     .query(async ({ input, ctx }) => {
-      const stop = await ctx.db.stop.findUnique({
-        where: { externalId: input.externalId },
-        // The `deletedAt: null` extension only covers `findMany`, so an included
-        // relation comes back unfiltered: without this, a withdrawn route is still
-        // probed against Moventis on every open of the stop.
-        include: { routes: { where: { deletedAt: null } } },
+      const found = await findStop(ctx.db, input.externalId);
+      const stop = {
+        ...found,
+        // Only what a line chip draws: this is fetched once per pin in view.
+        routes: found.routes.map(({ code, name, color }) => ({
+          code,
+          name,
+          color,
+        })),
+      };
+      const answer = (schedules: Schedules, fetchedAt: number) => ({
+        ...stop,
+        schedules,
+        fetchedAt,
+        ageMs: Date.now() - fetchedAt,
+        failedRoutes: [] as string[],
+        timetableRoutes: [] as string[],
       });
-
-      if (!stop) throw new TRPCError({ code: "NOT_FOUND" });
 
       // Skip the live schedule fetch for a soft-deleted stop — it no longer exists
       // in the Moventis API and the request would fail or return stale data. A stop
@@ -175,145 +248,49 @@ export const stopsRouter = createTRPCRouter({
       // cause, so it takes the same exit rather than throwing: the stop still
       // renders (it may be saved), just with nothing to show.
       if (stop.deletedAt || stop.routes.length === 0) {
-        return { ...stop, schedules: [], failedRoutes: [] as string[] };
+        return answer([], Date.now());
       }
 
-      const scheduleResults = await Promise.all(
-        stop.routes.map((route) =>
-          getStopSchedule(stop.externalId, route.externalId),
-        ),
+      const board = await fetchStopBoard(
+        ctx.db,
+        stop.externalId,
+        ctx.headers.has(LOW_PRIORITY_HEADER) ? "low" : "high",
       );
-      const failedRoutes = stop.routes
-        .filter((_, i) => scheduleResults[i] === null)
-        .map((route) => route.code);
-      if (failedRoutes.length === stop.routes.length) {
+      if (!board) {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: "Moventis unreachable",
         });
       }
 
-      const allSchedules = scheduleResults
-        .filter((s): s is NonNullable<typeof s> => s !== null)
-        .flat();
-
       // Keep only schedules for routes this stop belongs to — the Moventis API
       // returns schedules for all cities it operates in (e.g. Palma de Mallorca
-      // lines 107, 123), and also deduplicates overlapping entries from fetching
-      // multiple routes at the same stop.
+      // lines 107, 123).
       const validCodes = new Set(stop.routes.map((r) => r.code));
-      const schedules = [
-        ...new Map(allSchedules.map((s) => [s.externalLineId, s])).values(),
-      ].filter((s) => validCodes.has(s.lineCode));
-
-      return { ...stop, schedules, failedRoutes };
+      return answer(
+        board.schedules.filter((s) => validCodes.has(s.lineCode)),
+        board.fetchedAt,
+      );
     }),
   /**
-   * The soonest bus of each line at one stop — what the map pin shows once the
-   * user has zoomed in far enough to read it.
-   *
-   * **One upstream request per stop, not one per route.** `GetTiemposParada`
-   * answers with every line serving the stop whatever route id it is asked
-   * about (pinned by `schedule-contract.test.ts` against the recorded
-   * snapshots), so unlike `get` — which fans out over the stop's routes and
-   * merges — this asks once and reads the whole thing out of that one answer.
-   * The pin layer spends one of these per visible stop, so that difference is
-   * the feature's entire budget against the 5 req/s gate.
-   *
-   * Deliberately not parameterised by the lines the caller cares about: keying
-   * the cache on the stop alone lets every viewer share an entry whatever they
-   * have selected, and leaves the client to pick which of these lines to show.
+   * `get` without Moventis: the same shape, every time read from the stored
+   * timetable. For when the live board cannot be reached at all.
    */
-  nextArrivals: publicProcedure
+  getFromTimetable: publicProcedure
     .input(z.object({ externalId: z.string() }))
-    .query(({ ctx, input }): Promise<NextArrivals> =>
-      nextArrivalsCache.get(input.externalId, () =>
-        loadNextArrivals(ctx.db, input.externalId),
-      ),
-    ),
-});
-
-async function loadNextArrivals(
-  db: Db,
-  externalId: string,
-): Promise<NextArrivals> {
-  const now = new Date();
-  const today = utcStartOfLocalDay(now);
-  const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
-
-  const stop = await db.stop.findUnique({
-    where: { externalId },
-    include: {
-      // `findUnique` is outside the `deletedAt: null` extension and an included
-      // relation is unfiltered either way, so a withdrawn route would otherwise
-      // be a candidate to probe against Moventis. Same filter as `get`.
-      routes: {
-        where: { deletedAt: null },
-        select: {
-          code: true,
-          externalId: true,
-          operatingDays: { where: { date: { gte: today, lt: tomorrow } } },
-        },
-        orderBy: { externalId: "asc" },
-      },
-    },
-  });
-
-  if (!stop) throw new TRPCError({ code: "NOT_FOUND" });
-
-  // A soft-deleted stop no longer exists upstream, and one whose every route
-  // has been withdrawn is the same case with a different cause. Neither is an
-  // error: the pin still renders (it may be saved), it just has nothing to say.
-  if (stop.deletedAt || stop.routes.length === 0)
-    return { externalId, lines: [] };
-
-  // Any of the stop's route ids returns the same list, so the choice only
-  // matters for the one way it can fail: a line that is dormant today answers
-  // the `{"idLinea":"N"}` sentinel, which parses to nothing at all. Prefer a
-  // route with an operating day in Lleida's calendar today — `orderBy` above
-  // makes the fallback deterministic rather than whatever the join returned.
-  const route =
-    stop.routes.find((r) => r.operatingDays.length > 0) ?? stop.routes[0]!;
-
-  // `"low"`: nobody asked for this stop, the map is guessing they might glance
-  // at it. It must never be the reason a drawer someone actually tapped waits —
-  // which, before the lane existed, it measurably was.
-  const schedules = await getStopSchedule(externalId, route.externalId, "low");
-  // Unreachable, not empty. A pin saying "no bus is coming" because Moventis
-  // timed out is worse than a pin saying nothing — the client renders neither,
-  // and the rejection evicts the cache entry so the next caller retries.
-  if (!schedules)
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Moventis unreachable",
-    });
-
-  // The upstream response carries lines from every city Moventis operates in
-  // (Palma de Mallorca 107, 123 turn up in Lleida stops), so the stop's own
-  // routes are the allowlist — the same guard `get` applies to its merge.
-  const validCodes = new Set(stop.routes.map((r) => r.code));
-
-  const soonest = new Map<string, NextArrival>();
-  for (const schedule of schedules) {
-    if (!validCodes.has(schedule.lineCode)) continue;
-    for (const journey of schedule.journeys) {
-      for (const time of journey.scheduledTimes) {
-        if (time.arrivalTime.getTime() <= now.getTime()) continue;
-        const best = soonest.get(schedule.lineCode);
-        if (best && best.arrivalTime.getTime() <= time.arrivalTime.getTime())
-          continue;
-        soonest.set(schedule.lineCode, {
-          lineCode: schedule.lineCode,
-          arrivalTime: time.arrivalTime,
-          isRealTime: time.isRealTime,
+    .query(async ({ input, ctx }) => {
+      const stop = await findStop(ctx.db, input.externalId);
+      const schedules = await loadTimetableSchedules(
+        ctx.db,
+        stop.externalId,
+        stop.routes.map((route) => route.id),
+      );
+      // Nothing stored for the stop is not the same as no buses today.
+      if (schedules.length === 0)
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "No stored timetable for this stop",
         });
-      }
-    }
-  }
-
-  const lines = [...soonest.values()].sort(
-    (a, b) => a.arrivalTime.getTime() - b.arrivalTime.getTime(),
-  );
-
-  return { externalId, lines };
-}
+      return { ...stop, ...withTimetable(stop.routes, schedules) };
+    }),
+});

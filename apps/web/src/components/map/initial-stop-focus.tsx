@@ -37,8 +37,8 @@ const InitialStopFocus = () => {
   // The selection at mount is the one that came from the URL.
   const externalId = useRef(selectedStopId).current;
 
-  // Same query key as the drawer's, so this shares its result instead of
-  // issuing a second request.
+  // Same query key as the drawer's and the pins', so this shares their result
+  // instead of issuing a second request.
   const { data: stop } = api.stops.get.useQuery(
     { externalId: externalId ?? "" },
     { enabled: !!externalId },

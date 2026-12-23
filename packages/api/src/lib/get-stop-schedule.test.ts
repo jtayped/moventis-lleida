@@ -59,6 +59,13 @@ describe("getStopSchedule (HTTP wiring)", () => {
     expect(await getStopSchedule("1", "1")).toBeNull();
   });
 
+  it("returns null when the body is an error page instead of JSON", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    get.mockResolvedValue({ data: "<html>error</html>" });
+    expect(await getStopSchedule("1", "1")).toBeNull();
+    err.mockRestore();
+  });
+
   it("throws a TRPCError when the API response shape changed", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined); // expected diagnostic noise
     get.mockResolvedValue({ data: loadFixture("schedule-malformed.json") });
