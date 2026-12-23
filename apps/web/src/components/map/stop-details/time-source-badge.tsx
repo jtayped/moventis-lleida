@@ -3,11 +3,18 @@ import { cn } from "@/lib/utils";
 import { useLang } from "@/i18n/lang-context";
 import { stopDetailsCopy } from "@/i18n/copy/stop-details";
 
-/** The pulsing green dot that means "live" across the app. */
-export const LiveDot = () => (
-  <span aria-hidden className="relative flex size-1.5 shrink-0">
-    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75 motion-reduce:animate-none" />
-    <span className="relative inline-flex size-1.5 rounded-full bg-emerald-500" />
+/**
+ * The pulsing green dot that means "live" across the app. Three pulses, not
+ * endless: one per card in the list repaints the sheet on every frame, and slow
+ * phones drop frames dragging it.
+ */
+export const LiveDot = ({ className }: { className?: string }) => (
+  <span
+    aria-hidden
+    className={cn("relative flex size-1.5 shrink-0", className)}
+  >
+    <span className="repeat-3 absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75 motion-reduce:animate-none" />
+    <span className="relative inline-flex size-full rounded-full bg-emerald-500" />
   </span>
 );
 
@@ -45,8 +52,8 @@ export default function TimeSourceBadge({
 }) {
   const t = stopDetailsCopy[useLang()].timeSource;
   const base = "flex items-center gap-1 leading-none font-medium";
-  const Label = ({ children }: { children: string }) =>
-    iconOnly ? <span className="sr-only">{children}</span> : <>{children}</>;
+  const word = isRealTime ? t.live : t.timetable;
+  const label = iconOnly ? <span className="sr-only">{word}</span> : word;
 
   if (isRealTime) {
     return (
@@ -59,7 +66,7 @@ export default function TimeSourceBadge({
         title={t.liveTitle}
       >
         <LiveDot />
-        <Label>{t.live}</Label>
+        {label}
       </span>
     );
   }
@@ -70,7 +77,7 @@ export default function TimeSourceBadge({
       title={t.timetableTitle}
     >
       <Clock size={10} className="shrink-0" aria-hidden />
-      <Label>{t.timetable}</Label>
+      {label}
     </span>
   );
 }

@@ -38,15 +38,10 @@ interface SettingsSurfaceProps {
  * `md` is Tailwind's own breakpoint, matching where the header card stops being
  * full-bleed. It is deliberately *not* the `lg` the left column switches at:
  * the question here is only whether an edge panel fits, and it does long before
- * a 448px column leaves a map worth reading beside it. The consequence is that
- * on a tablet in portrait the bottom nav's `Configuració` tab opens the
- * right-hand sheet, which is right — the tab is about reaching settings, the
- * breakpoint is about what shape they should arrive in.
+ * a 448px column leaves a map worth reading beside it.
  *
  * Controlled, and mounted once at the top of the map shell rather than beside
- * the button that opens it. It now has two doors — the gear from `lg`, the nav
- * tab below it — and mounting one container per door would mean two
- * `SettingsPanel`s, each with its own `useSettings` writing the same key.
+ * the button that opens it.
  */
 export const SettingsSurface = ({
   open,

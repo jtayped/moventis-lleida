@@ -19,10 +19,6 @@ const ca = {
       tarifes: { label: "tarifes", title: "tarifes i títols de transport" },
       informacio: { label: "informació", title: "sobre aquest web" },
     },
-    panels: {
-      search: { label: "cerca", title: "busca una parada" },
-      settings: { label: "configuració", title: "configuració" },
-    },
   },
   shell: {
     kofiLabel: "fes una donació al projecte a ko-fi",
@@ -132,10 +128,6 @@ const es: MapCopy = {
     info: {
       tarifes: { label: "tarifas", title: "tarifas y títulos de transporte" },
       informacio: { label: "información", title: "sobre esta web" },
-    },
-    panels: {
-      search: { label: "buscar", title: "busca una parada" },
-      settings: { label: "ajustes", title: "ajustes" },
     },
   },
   shell: {

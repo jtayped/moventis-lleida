@@ -14,8 +14,7 @@ import { useLang } from "@/i18n/lang-context";
 import { mapCopy } from "@/i18n/copy/map";
 
 /**
- * `overlay` fills the band between the tools card and the bottom bar on a
- * phone; `panel` is the floating card in the desktop left column.
+ * `overlay` fills the phone screen below the tools card; `panel` is the floating card in the desktop left column.
  */
 type SearchPanelVariant = "overlay" | "panel";
 
@@ -35,7 +34,7 @@ interface SearchPanelProps {
 const MAX_RESULTS = 50;
 
 /**
- * The `Cerca` destination: the stops matching what is in the search field.
+ * The stops matching what is in the search field.
  *
  * It runs **no query of its own**, and must not gain one. `stops` from the
  * context is already exactly the matched set — either the search-only
@@ -90,7 +89,8 @@ export const SearchPanel = ({
       {/* Below `lg` the stop timetable is a sheet that peeks over the bottom of
           this panel rather than replacing it, so without this the last rows sit
           under it with no way to reach them. Only the peek's own height is
-          reserved: past that snap the sheet has the screen anyway.
+          reserved: typing drops the sheet to it, and past it the sheet has
+          the screen anyway.
 
           An inline style rather than a `pb-[…]` class, because the height comes
           from a TS constant and Tailwind only scans literal strings — an

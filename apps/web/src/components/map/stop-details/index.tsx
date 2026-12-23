@@ -4,6 +4,7 @@ import { getQueryKey } from "@trpc/react-query";
 import { DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import {
+  memo,
   useCallback,
   useMemo,
   useRef,
@@ -13,12 +14,17 @@ import {
 } from "react";
 import StopDetailsSkeleton from "./loading";
 import StopDetailsError from "./error";
-import StopDetailsHeader from "./header";
+import StopDetailsHeader, { RefreshButton } from "./header";
 import StopScheduleLine from "./line-schedule";
 import StopNavigation from "./stop-navigation";
-import LiveBusStatus, { type LiveBusStatusValue } from "./live-bus-status";
+import LastUpdated from "./last-updated";
+import LiveBusStatus, {
+  LiveBusStatusLine,
+  type LiveBusStatusValue,
+  type LiveBusSummary,
+} from "./live-bus-status";
 import ScheduleLegend from "./schedule-legend";
-import { useBusFinder } from "@/context/buses";
+import { useBusFinder, useLiveBuses } from "@/context/buses";
 import {
   CheckCheck,
   ArrowRightLeft,
@@ -61,14 +67,16 @@ const ScheduleGroup = ({
   now,
   getDrift,
   awaitingLive,
+  variant,
 }: {
   lines: Schedules;
   colorMap: Map<string, string>;
   now: number;
   getDrift: DriftLookup;
   awaitingLive: boolean;
+  variant: StopDetailsVariant;
 }) => (
-  <div className="divide-border divide-y">
+  <div className={variant === "panel" ? "divide-border divide-y" : undefined}>
     {lines.map((line) => (
       <StopScheduleLine
         key={line.externalLineId}
@@ -77,6 +85,7 @@ const ScheduleGroup = ({
         now={now}
         getDrift={getDrift}
         awaitingLive={awaitingLive}
+        variant={variant}
       />
     ))}
   </div>
@@ -158,22 +167,23 @@ const RetryNotice = ({
  */
 const LIVE_MAX_AGE_MS = 2 * 60_000;
 
-const StopDetails = ({
+/** Memoized: the sheet around it renders on every snap. */
+const StopDetails = memo(function StopDetails({
   externalId,
   variant = "sheet",
 }: {
   externalId: string;
   variant?: StopDetailsVariant;
-}) => {
+}) {
   const {
     selectedRoutes,
     routes,
-    lineBusStatus,
-    busPositions,
     isBusLocationEnabled,
     isPreferida,
     stepDrawerSnap,
   } = useBusFinder();
+  const { positions: busPositions, statusByLine: lineBusStatus } =
+    useLiveBuses();
   const { settings } = useSettings();
   const lang = useLang();
   const t = stopDetailsCopy[lang];
@@ -446,24 +456,36 @@ const StopDetails = ({
   }
 
   const ago = formatTimeAgo(boardAt, lang);
+  // The timetable was not "updated just now" in any sense a reader means.
+  const updatedAt = isTimetable ? null : boardAt;
+  const liveBuses: LiveBusSummary | null =
+    isBusLocationEnabled && !details.deletedAt && (!isTimetable || awaitingLive)
+      ? {
+          status: liveStatus,
+          count: liveCount,
+          approximateCount: liveApproximateCount,
+        }
+      : null;
 
-  return (
-    <StopDetailsShell variant={variant}>
-      <SrLabels name={details.name} variant={variant} />
-      <StopDetailsHeader
-        externalId={externalId}
-        name={details.name}
-        position={{ lat: details.latitude, lng: details.longitude }}
-        lines={details.routes}
-        nextByLine={nextByLine}
-        // The timetable was not "updated just now" in any sense a reader means.
-        dataUpdatedAt={isTimetable ? null : boardAt}
-        awaitingLive={awaitingLive}
-        isFetching={isFetching}
-        refetch={refetch}
-        variant={variant}
-      />
+  const header = (
+    <StopDetailsHeader
+      externalId={externalId}
+      name={details.name}
+      position={{ lat: details.latitude, lng: details.longitude }}
+      lines={details.routes}
+      nextByLine={nextByLine}
+      freshness={{
+        dataUpdatedAt: updatedAt,
+        awaitingLive,
+        isFetching,
+        refetch: () => void refetch(),
+      }}
+      variant={variant}
+    />
+  );
 
+  const timesNotices = (
+    <>
       {awaitingLive ? null : isTimetable ? (
         <RetryNotice isFetching={isFetching} refetch={refetch}>
           {t.timetableOnly}
@@ -494,19 +516,11 @@ const StopDetails = ({
           {t.partial(details.failedRoutes, t.joinLines(details.failedRoutes))}
         </RetryNotice>
       )}
+    </>
+  );
 
-      <StopNavigation externalId={externalId} />
-
-      {isBusLocationEnabled &&
-        !details.deletedAt &&
-        (!isTimetable || awaitingLive) && (
-          <LiveBusStatus
-            status={liveStatus}
-            count={liveCount}
-            approximateCount={liveApproximateCount}
-          />
-        )}
-
+  const stopNotices = (
+    <>
       {details.deletedAt && (
         <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
           <TriangleAlert size={16} className="mt-0.5 shrink-0" />
@@ -526,108 +540,165 @@ const StopDetails = ({
           <span>{t.newStop}</span>
         </div>
       )}
+    </>
+  );
 
+  const group = (lines: Schedules) => (
+    <ScheduleGroup
+      lines={lines}
+      colorMap={colorMap}
+      now={now}
+      getDrift={getDrift}
+      awaitingLive={awaitingLive}
+      variant={variant}
+    />
+  );
+
+  const times =
+    filteredSchedules.length === 0 ? (
+      <div className="text-muted-foreground py-8 text-center">
+        {hadTimes ? (
+          <>
+            <p>{t.allPassed}</p>
+            <Button
+              onClick={() => refetch()}
+              variant="outline"
+              size="sm"
+              disabled={isFetching}
+              className="mt-3"
+            >
+              {t.refresh}
+            </Button>
+          </>
+        ) : (
+          <p>{t.noSchedules}</p>
+        )}
+      </div>
+    ) : !showSections ? (
+      group(filteredSchedules)
+    ) : isSheet ? (
+      // The selected lines come first and need no heading to say so: their
+      // badges are lit in the strip above the sheet.
+      <>
+        {group(selectedLines)}
+        {otherLines.length > 0 && (
+          <>
+            <h3 className="text-muted-foreground pt-3 pb-1 text-[13px] font-semibold">
+              {t.transfers}
+            </h3>
+            {group(otherLines)}
+          </>
+        )}
+      </>
+    ) : (
+      <div>
+        {selectedLines.length > 0 && (
+          <div className="py-2">
+            <div className="my-4 mb-2 flex items-center gap-2 px-1">
+              <CheckCheck className="h-5 w-5" />
+              <h3 className="text-lg font-bold">{t.selectedLines}</h3>
+            </div>
+            {group(selectedLines)}
+          </div>
+        )}
+        {otherLines.length > 0 && (
+          <div className="py-2">
+            {selectedLines.length > 0 && <hr className="border-border my-2" />}
+            <div className="my-4 mb-2 flex items-center gap-2 px-1">
+              <ArrowRightLeft className="h-5 w-5" />
+              <h3 className="text-lg font-bold">{t.transfers}</h3>
+            </div>
+            {group(otherLines)}
+          </div>
+        )}
+      </div>
+    );
+
+  const timetableBody = (
+    <>
+      {/* Inside the scroller, not pinned above it: this is a key you read once,
+          and on a phone every fixed row above the timetable is a row the
+          timetable does not get. */}
+      {(hasTimetableOnlyTime || legendFor === externalId) &&
+        (!isTimetable || awaitingLive) && <ScheduleLegend />}
+      {times}
+      {/* The whole day's timetable, which this drawer never shows: it lists only
+          the next few buses. A soft-deleted stop has no page. */}
+      {!details.deletedAt && (
+        <Link
+          href={stopPath({ externalId, name: details.name })}
+          className="hover:bg-muted/50 border-border mt-4 mb-2 flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors"
+        >
+          <CalendarDays size={16} aria-hidden className="shrink-0" />
+          <span className="flex-1">{t.fullTimetable}</span>
+          <ChevronRight
+            size={16}
+            aria-hidden
+            className="text-muted-foreground shrink-0"
+          />
+        </Link>
+      )}
+    </>
+  );
+
+  if (isSheet) {
+    return (
+      <StopDetailsShell variant={variant} className="p-0">
+        <SrLabels name={details.name} variant={variant} />
+        {header}
+        <ScrollArea
+          // Radix lays the viewport's content out as a table, which grows to fit
+          // a long stop name instead of truncating it.
+          className="min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]>div]:block!"
+          viewportRef={viewportRef}
+          // vaul must not also try to drag the sheet from in here. Its own
+          // "scrolled to the top, so drag instead" detection cannot see this
+          // gesture through (see `drawer-pull.ts`), and leaving it armed means
+          // two things fighting over one finger.
+          data-vaul-no-drag=""
+          {...pull}
+        >
+          {/* The sheet is a full screen tall at every height and slides down to
+              rest, so its end is below the window by `--snap-point-height`,
+              which vaul sets. Padding by that much is what lets the last row
+              scroll into view. It eases over vaul's own duration and curve, or
+              the list jumps while the sheet is still moving. */}
+          <div className="px-4 pt-1 pb-[calc(var(--snap-point-height,0px)+1rem)] transition-[padding] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]">
+            {timesNotices}
+            <LiveBusStatusLine summary={liveBuses}>
+              <LastUpdated timestamp={updatedAt} awaitingLive={awaitingLive} />
+              <RefreshButton
+                isFetching={isFetching}
+                refetch={refetch}
+                className="-mr-2 size-8 [&_svg]:size-3.5"
+              />
+            </LiveBusStatusLine>
+            {stopNotices}
+            <StopNavigation externalId={externalId} />
+            {timetableBody}
+          </div>
+        </ScrollArea>
+      </StopDetailsShell>
+    );
+  }
+
+  return (
+    <StopDetailsShell variant={variant}>
+      <SrLabels name={details.name} variant={variant} />
+      {header}
+      {timesNotices}
+      <StopNavigation externalId={externalId} />
+      {liveBuses && <LiveBusStatus {...liveBuses} />}
+      {stopNotices}
       <ScrollArea
         className="mt-3 min-h-0 flex-1 pr-3"
         viewportRef={viewportRef}
-        // vaul must not also try to drag the sheet from in here. Its own
-        // "scrolled to the top, so drag instead" detection cannot see this
-        // gesture through (see `drawer-pull.ts`), and leaving it armed means
-        // two things fighting over one finger.
-        data-vaul-no-drag=""
-        {...(isSheet ? pull : {})}
       >
-        <div>
-          {/* Inside the scroller, not pinned above it: this is a key you read
-              once, and on a phone every fixed row above the timetable is a row
-              the timetable does not get. */}
-          {(hasTimetableOnlyTime || legendFor === externalId) &&
-            (!isTimetable || awaitingLive) && <ScheduleLegend />}
-          {filteredSchedules.length === 0 ? (
-            <div className="text-muted-foreground py-8 text-center">
-              {hadTimes ? (
-                <>
-                  <p>{t.allPassed}</p>
-                  <Button
-                    onClick={() => refetch()}
-                    variant="outline"
-                    size="sm"
-                    disabled={isFetching}
-                    className="mt-3"
-                  >
-                    {t.refresh}
-                  </Button>
-                </>
-              ) : (
-                <p>{t.noSchedules}</p>
-              )}
-            </div>
-          ) : showSections ? (
-            <div>
-              {selectedLines.length > 0 && (
-                <div className="py-2">
-                  <div className="my-4 mb-2 flex items-center gap-2 px-1">
-                    <CheckCheck className="h-5 w-5" />
-                    <h3 className="text-lg font-bold">{t.selectedLines}</h3>
-                  </div>
-                  <ScheduleGroup
-                    lines={selectedLines}
-                    colorMap={colorMap}
-                    now={now}
-                    getDrift={getDrift}
-                    awaitingLive={awaitingLive}
-                  />
-                </div>
-              )}
-              {otherLines.length > 0 && (
-                <div className="py-2">
-                  {selectedLines.length > 0 && (
-                    <hr className="border-border my-2" />
-                  )}
-                  <div className="my-4 mb-2 flex items-center gap-2 px-1">
-                    <ArrowRightLeft className="h-5 w-5" />
-                    <h3 className="text-lg font-bold">{t.transfers}</h3>
-                  </div>
-                  <ScheduleGroup
-                    lines={otherLines}
-                    colorMap={colorMap}
-                    now={now}
-                    getDrift={getDrift}
-                    awaitingLive={awaitingLive}
-                  />
-                </div>
-              )}
-            </div>
-          ) : (
-            <ScheduleGroup
-              lines={filteredSchedules}
-              colorMap={colorMap}
-              now={now}
-              getDrift={getDrift}
-              awaitingLive={awaitingLive}
-            />
-          )}
-          {/* The whole day's timetable, which this drawer never shows: it
-              lists only the next few buses. A soft-deleted stop has no page. */}
-          {!details.deletedAt && (
-            <Link
-              href={stopPath({ externalId, name: details.name })}
-              className="hover:bg-muted/50 border-border mt-4 mb-2 flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors"
-            >
-              <CalendarDays size={16} aria-hidden className="shrink-0" />
-              <span className="flex-1">{t.fullTimetable}</span>
-              <ChevronRight
-                size={16}
-                aria-hidden
-                className="text-muted-foreground shrink-0"
-              />
-            </Link>
-          )}
-        </div>
+        <div>{timetableBody}</div>
         <ScrollBar orientation="vertical" />
       </ScrollArea>
     </StopDetailsShell>
   );
-};
+});
 
 export default StopDetails;

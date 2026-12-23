@@ -46,8 +46,10 @@ const MapPinsRenderer = React.memo(({ stops }: { stops: Stop[] }) => {
     [selectStop, picking, setPlace],
   );
 
-  const [zoom, setZoom] = useState<number>(() => map?.getZoom() ?? 12);
-  const zoomBucket = useMemo(() => getZoomBucket(zoom), [zoom]);
+  // The bucket and not the zoom, which changes on every frame of a pinch.
+  const [zoomBucket, setZoomBucket] = useState(() =>
+    getZoomBucket(map?.getZoom() ?? 12),
+  );
 
   const primaryPinColor = useMemo(() => {
     if (selectedRoutes.length !== 1) return undefined;
@@ -59,13 +61,13 @@ const MapPinsRenderer = React.memo(({ stops }: { stops: Stop[] }) => {
 
     const initialZoom = map.getZoom();
     if (initialZoom !== undefined) {
-      setZoom(initialZoom);
+      setZoomBucket(getZoomBucket(initialZoom));
     }
 
     const listener = map.addListener("zoom_changed", () => {
       const newZoom = map.getZoom();
       if (newZoom !== undefined) {
-        setZoom(newZoom);
+        setZoomBucket(getZoomBucket(newZoom));
       }
     });
 

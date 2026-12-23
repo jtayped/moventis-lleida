@@ -1,7 +1,7 @@
 import React, { useMemo } from "react";
 import { Badge } from "../../ui/badge";
 import { Plus, Check, Star } from "lucide-react";
-import { useBusFinder } from "@/context/buses";
+import { useBusFinder, useSearchQuery } from "@/context/buses";
 import { ScrollArea, ScrollBar } from "../../ui/scroll-area";
 import { getContrastTextColor } from "@/lib/contrast";
 import { useLang } from "@/i18n/lang-context";
@@ -71,6 +71,18 @@ const PreferidesBadge = () => {
   );
 };
 
+/** Its own component so that typing renders this line and not every badge. */
+const SelectHint = () => {
+  const t = mapCopy[useLang()].routes;
+  const [searchQuery] = useSearchQuery();
+  if (searchQuery) return null;
+  return (
+    <p className="text-foreground md:text-muted-foreground mt-1 text-xs">
+      {t.selectHint}
+    </p>
+  );
+};
+
 const BusRoutes = () => {
   const t = mapCopy[useLang()].routes;
   const {
@@ -78,7 +90,6 @@ const BusRoutes = () => {
     isRouteSelected,
     toggleRoute,
     selectedRoutes,
-    searchQuery,
     activeRouteCodes,
     preferidesCount,
     showPreferides,
@@ -180,12 +191,7 @@ const BusRoutes = () => {
           line to see stops, while their own stops sit pinned behind the card,
           reads as the app having lost track of them. */}
       {selectedRoutes.length === 0 &&
-        !searchQuery &&
-        !(showPreferides && preferidesCount > 0) && (
-          <p className="text-foreground md:text-muted-foreground mt-1 text-xs">
-            {t.selectHint}
-          </p>
-        )}
+        !(showPreferides && preferidesCount > 0) && <SelectHint />}
     </>
   );
 };

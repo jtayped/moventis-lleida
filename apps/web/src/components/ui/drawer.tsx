@@ -1,42 +1,36 @@
 "use client";
 
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as React from "react";
 import { Drawer as DrawerPrimitive } from "vaul";
 
 import { cn } from "@/lib/utils";
 
 /**
- * vaul's `modal={false}` only half arrives when `open` is controlled.
- *
- * vaul never forwards `modal` to the Radix dialog underneath it, so Radix
- * always mounts its *modal* content, which pins `pointer-events: none` on
- * `<body>` and keeps it there for as long as the sheet is open. vaul knows
- * this and clears the lock itself — but only from its own `onOpenChange`, and
- * a drawer opened from the caller's state never goes through it. So a sheet
- * that is meant to leave the page behind it usable leaves it dead to every
- * tap instead.
- *
- * Nothing else on this page writes `body.style.pointerEvents`, and Radix's own
- * teardown restores it, so clearing it here is enough — and the extra frame is
- * for the case where Radix's effect lands after this one.
+ * vaul never forwards `modal` to the Radix dialog underneath it, so with
+ * `modal={false}` Radix still traps focus, hides the rest of the page from
+ * screen readers and blocks taps on it. The parts read the nearest Radix root,
+ * so a non-modal one inside vaul's gives them the right behaviour.
  */
-function useUnblockBodyPointerEvents(active: boolean) {
-  React.useEffect(() => {
-    if (!active) return;
-    const clear = () => {
-      document.body.style.pointerEvents = "";
-    };
-    clear();
-    const frame = requestAnimationFrame(clear);
-    return () => cancelAnimationFrame(frame);
-  }, [active]);
-}
-
 function Drawer({
+  children,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
-  useUnblockBodyPointerEvents(props.modal === false && props.open === true);
-  return <DrawerPrimitive.Root data-slot="drawer" {...props} />;
+  return (
+    <DrawerPrimitive.Root data-slot="drawer" {...props}>
+      {props.modal === false ? (
+        <DialogPrimitive.Root
+          modal={false}
+          open={props.open}
+          onOpenChange={props.onOpenChange}
+        >
+          {children}
+        </DialogPrimitive.Root>
+      ) : (
+        children
+      )}
+    </DrawerPrimitive.Root>
+  );
 }
 
 function DrawerTrigger({
@@ -77,11 +71,13 @@ function DrawerContent({
   className,
   children,
   overlay = true,
+  handleClassName,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Content> & {
   /** Set false for a non-modal drawer that has to leave what is behind it
    *  visible and interactive — the stock overlay is a full-screen scrim. */
   overlay?: boolean;
+  handleClassName?: string;
 }) {
   return (
     <DrawerPortal data-slot="drawer-portal">
@@ -98,7 +94,12 @@ function DrawerContent({
         )}
         {...props}
       >
-        <div className="bg-muted mx-auto mt-4 hidden h-2 w-[100px] shrink-0 rounded-full group-data-[vaul-drawer-direction=bottom]/drawer-content:block" />
+        <div
+          className={cn(
+            "bg-muted mx-auto mt-4 hidden h-2 w-[100px] shrink-0 rounded-full group-data-[vaul-drawer-direction=bottom]/drawer-content:block",
+            handleClassName,
+          )}
+        />
         {children}
       </DrawerPrimitive.Content>
     </DrawerPortal>

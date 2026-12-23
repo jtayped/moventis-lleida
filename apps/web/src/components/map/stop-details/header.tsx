@@ -1,9 +1,8 @@
 import { RefreshCw, Route, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import CountdownTimer from "@/components/ui/countdown";
 import { Skeleton } from "@/components/ui/skeleton";
-import { LiveDot } from "@/components/map/stop-details/time-source-badge";
 import LastUpdated from "@/components/map/stop-details/last-updated";
 import type { Line } from "@moventis/shared";
 import { Badge } from "@/components/ui/badge";
@@ -13,7 +12,7 @@ import { track } from "@/lib/analytics";
 import { useBusFinder } from "@/context/buses";
 import { useDirections } from "@/context/directions";
 import { DIRECTIONS_ENABLED } from "@/lib/features";
-import { DrawerClose } from "@/components/ui/drawer";
+import { cn } from "@/lib/utils";
 import type { StopDetailsVariant } from "@/components/map/stop-details/shell";
 import { useLang } from "@/i18n/lang-context";
 import { stopDetailsCopy } from "@/i18n/copy/stop-details";
@@ -25,13 +24,45 @@ interface StopDetailsHeaderProps {
   lines: Pick<Line, "code" | "color">[];
   /** Soonest arrival per line code. A line absent from it has none due. */
   nextByLine: Map<string, Date>;
+  /** How fresh the times are, and the way to ask again. The sheet scrolls this
+   *  with the timetable instead of pinning it, so only the panel draws it here. */
+  freshness: FreshnessProps;
+  variant: StopDetailsVariant;
+}
+
+interface FreshnessProps {
   dataUpdatedAt: number | null;
   /** The live times are still loading, and `nextByLine` is the timetable's. */
   awaitingLive: boolean;
   isFetching: boolean;
   refetch: () => void;
-  variant: StopDetailsVariant;
 }
+
+export const RefreshButton = ({
+  isFetching,
+  refetch,
+  className,
+}: Pick<FreshnessProps, "isFetching" | "refetch"> & { className?: string }) => {
+  const t = stopDetailsCopy[useLang()].header;
+  return (
+    <Button
+      onClick={() => {
+        track("stop refreshed");
+        refetch();
+      }}
+      variant="ghost"
+      size="icon"
+      className={cn("text-muted-foreground hover:text-foreground", className)}
+      aria-label={t.refresh}
+      disabled={isFetching}
+    >
+      <RefreshCw
+        className={cn("size-5", isFetching && "animate-spin")}
+        aria-hidden
+      />
+    </Button>
+  );
+};
 
 /**
  * Directions to this stop, as the same route glyph the map's own directions
@@ -69,50 +100,18 @@ const DirectionsButton = ({
   );
 };
 
-/**
- * Two closes, because there are two containers.
- *
- * In the sheet, `requestCloseStop` has to land on *pointer down*: the drawer is
- * `dismissible={false}` so a drag cannot throw the stop away, and vaul refuses
- * every close that arrives through `onOpenChange` — `DrawerClose`'s included —
- * until that flag has flipped. Committing it a render before the click is what
- * makes the X work at all. `onKeyDown` is the same arming for Enter and Space.
- *
- * The panel has no vaul in it and nothing to arm, so it closes on click like any
- * other button. Wrapping it in `DrawerClose` there would not merely be redundant:
- * that is a Radix dialog part, and outside a `Drawer` root it throws.
- */
-const CloseButton = ({ variant }: { variant: StopDetailsVariant }) => {
+const CloseButton = () => {
   const { requestCloseStop } = useBusFinder();
   const t = stopDetailsCopy[useLang()].header;
-
-  if (variant === "panel") {
-    return (
-      <Button
-        onClick={requestCloseStop}
-        variant="ghost"
-        size="icon"
-        aria-label={t.close}
-      >
-        <X className="h-4 w-4" />
-      </Button>
-    );
-  }
-
   return (
-    <DrawerClose asChild>
-      <Button
-        onPointerDown={requestCloseStop}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") requestCloseStop();
-        }}
-        variant="ghost"
-        size="icon"
-        aria-label={t.close}
-      >
-        <X className="h-4 w-4" />
-      </Button>
-    </DrawerClose>
+    <Button
+      onClick={requestCloseStop}
+      variant="ghost"
+      size="icon"
+      aria-label={t.close}
+    >
+      <X className="h-4 w-4" />
+    </Button>
   );
 };
 
@@ -122,23 +121,10 @@ export const StopDetailsHeader = ({
   position,
   lines,
   nextByLine,
-  dataUpdatedAt,
-  awaitingLive,
-  isFetching,
-  refetch,
+  freshness,
   variant,
 }: StopDetailsHeaderProps) => {
-  const copy = stopDetailsCopy[useLang()];
-  const t = copy.header;
-  // Screen readers announce a change inside a status element, not the text it
-  // mounts with, so it starts empty.
-  const [announcement, setAnnouncement] = useState("");
-  const loadStatus = awaitingLive
-    ? t.awaitingLive
-    : dataUpdatedAt
-      ? copy.lastUpdated
-      : "";
-  useEffect(() => setAnnouncement(loadStatus), [loadStatus]);
+  const t = stopDetailsCopy[useLang()].header;
   // Soonest first, so the bus you are about to miss is the one you do not have
   // to scroll for. Lines with nothing due sink to the end rather than dropping
   // out — "line 7 serves this stop and has no bus" is worth knowing, and a row
@@ -155,92 +141,108 @@ export const StopDetailsHeader = ({
     [lines, nextByLine],
   );
 
+  const isSheet = variant === "sheet";
+  const strip = (
+    // `li`s, not badges loose inside a list — a screen reader reading an `ol`
+    // with no list items announces a list of nothing.
+    <ul
+      className={
+        isSheet ? "flex gap-1 px-4 pt-1.5 pb-2.5" : "flex flex-wrap gap-1"
+      }
+      aria-label={t.lines}
+    >
+      {ordered.map((l) => {
+        const next = nextByLine.get(l.code);
+        return (
+          <li
+            key={l.code}
+            className={cn(
+              "bg-muted/60 flex items-center rounded-md py-0.5",
+              // The sheet's strip is one row at any width: the pills split it
+              // evenly, and one too narrow for both halves drops the time under
+              // the badge. The panel has the room to wrap.
+              isSheet
+                ? "max-w-20 min-w-0 flex-1 flex-wrap justify-center gap-x-1"
+                : "shrink-0 gap-1 pr-1 pl-0.5",
+            )}
+          >
+            {/* Both halves are a fixed width, so every pill is the same width
+                whatever it holds. Without it the row twitches every second as a
+                countdown loses a digit, and again on each refresh as the order
+                changes — motion that catches the eye and means nothing. The time
+                box fits its longest compact form, "1h30". */}
+            <Badge
+              className="w-6 px-0 py-0 text-[11px]"
+              style={{
+                backgroundColor: l.color,
+                color: getContrastTextColor(l.color),
+              }}
+              aria-label={t.line(l.code)}
+            >
+              {l.code}
+            </Badge>
+            {/* `CountdownTimer` so the one that matters — the bus inside ten
+                minutes — counts down in seconds, and anything further out stays
+                a flat "24m". */}
+            <span className="w-9 text-center text-[11px] font-semibold tabular-nums">
+              {freshness.awaitingLive ? (
+                <Skeleton
+                  aria-hidden
+                  className="bg-foreground/15 mx-auto h-3 w-7 motion-reduce:animate-none"
+                />
+              ) : next ? (
+                <CountdownTimer targetDate={next} compact />
+              ) : (
+                <span className="text-muted-foreground font-normal">—</span>
+              )}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+  const directions = DIRECTIONS_ENABLED && (
+    <DirectionsButton externalId={externalId} name={name} position={position} />
+  );
+
+  // Everything here stays on screen at every height the sheet rests at, and the
+  // smallest one shows nothing else: `PEEK_CONTENT_PX` is this at its tallest.
+  if (isSheet) {
+    return (
+      <div className="border-b">
+        <div className="flex min-h-11 items-center gap-1 pr-2 pl-4">
+          <h2 className="line-clamp-2 min-w-0 flex-1 text-[17px] leading-5 font-bold">
+            {name}
+          </h2>
+          {directions}
+          <PreferidaToggle externalId={externalId} />
+          <CloseButton />
+        </div>
+        {strip}
+      </div>
+    );
+  }
+
   return (
     <div className="flex items-start justify-between gap-2">
-      {/* `min-w-0` or the line strip sizes to its content and pushes the
-          buttons off instead of scrolling inside its own width. */}
+      {/* `min-w-0` or the line strip sizes to its content and pushes the buttons
+          off instead of wrapping inside its own width. */}
       <div className="min-w-0 flex-1">
-        {/* `li`s, not badges loose inside a list — a screen reader reading an
-            `ol` with no list items announces a list of nothing. */}
-        <ul className="flex flex-wrap gap-1" aria-label={t.lines}>
-          {ordered.map((l) => {
-            const next = nextByLine.get(l.code);
-            return (
-              <li
-                key={l.code}
-                className="bg-muted/60 flex shrink-0 items-center gap-1 rounded-md py-0.5 pr-1 pl-0.5"
-              >
-                {/* Both halves are a fixed width, so every pill is the same
-                    width whatever it holds. Without it the row twitches every
-                    second as a countdown loses a digit, and again on each
-                    refresh as the order changes — motion that catches the eye
-                    and means nothing. The time box fits its longest compact
-                    form, "1h30". */}
-                <Badge
-                  className="w-6 px-0 py-0 text-[11px]"
-                  style={{
-                    backgroundColor: l.color,
-                    color: getContrastTextColor(l.color),
-                  }}
-                  aria-label={t.line(l.code)}
-                >
-                  {l.code}
-                </Badge>
-                {/* `CountdownTimer` so the one that matters — the bus inside
-                    ten minutes — counts down in seconds, and anything further
-                    out stays a flat "24m". */}
-                <span className="w-9 text-center text-[11px] font-semibold tabular-nums">
-                  {awaitingLive ? (
-                    <Skeleton
-                      aria-hidden
-                      className="bg-foreground/15 mx-auto h-3 w-7 motion-reduce:animate-none"
-                    />
-                  ) : next ? (
-                    <CountdownTimer targetDate={next} compact />
-                  ) : (
-                    <span className="text-muted-foreground font-normal">—</span>
-                  )}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+        {strip}
         <h2 className="mt-2 text-xl font-bold">{name}</h2>
-        <span role="status" className="sr-only">
-          {announcement}
-        </span>
-        {awaitingLive ? (
-          <span className="text-muted-foreground flex min-h-6 items-center gap-1.5 text-[11px]">
-            <LiveDot />
-            {t.awaitingLive}
-          </span>
-        ) : (
-          <LastUpdated timestamp={dataUpdatedAt} />
-        )}
+        <LastUpdated
+          timestamp={freshness.dataUpdatedAt}
+          awaitingLive={freshness.awaitingLive}
+        />
       </div>
       <div className="flex items-center gap-1">
-        {DIRECTIONS_ENABLED && (
-          <DirectionsButton
-            externalId={externalId}
-            name={name}
-            position={position}
-          />
-        )}
+        {directions}
         <PreferidaToggle externalId={externalId} />
-        <Button
-          onClick={() => {
-            track("stop refreshed");
-            refetch();
-          }}
-          variant="ghost"
-          size="icon"
-          className="text-muted-foreground hover:text-foreground"
-          aria-label={t.refresh}
-          disabled={isFetching}
-        >
-          <RefreshCw size={20} className={isFetching ? "animate-spin" : ""} />
-        </Button>
-        <CloseButton variant={variant} />
+        <RefreshButton
+          isFetching={freshness.isFetching}
+          refetch={freshness.refetch}
+        />
+        <CloseButton />
       </div>
     </div>
   );

@@ -6,7 +6,7 @@ import SettingsSurface from "@/components/map/tools/settings/surface";
 import MapComponent from "@/components/ui/map";
 import { INITIAL_BOUNDS, RESTRICTED_BOUNDS } from "@moventis/shared";
 import { useBusFinder } from "@/context/buses";
-import React, { useEffect, useRef } from "react";
+import React, { useEffect } from "react";
 import MapPinsRenderer from "@/components/map/pins/pins-renderer";
 import RoutePaths from "@/components/map/route-paths";
 import BusMarkersRenderer from "@/components/map/bus-markers-renderer";
@@ -18,7 +18,7 @@ import SearchPanel from "@/components/map/search-panel";
 import StopDetails from "@/components/map/stop-details";
 import { Panel } from "@/components/map/panel";
 import StopsError from "@/components/map/stops-error";
-import MapNav, { DesktopNav } from "@/components/map/nav";
+import MapNav from "@/components/map/nav";
 import { HeartHandshake, Loader2, LocateFixed, Route } from "lucide-react";
 import { useGeolocation } from "@/hooks/use-geolocation";
 import { useSettings } from "@/hooks/use-settings";
@@ -86,6 +86,14 @@ const TOOLS_PANEL = [
 ].join(" ");
 
 /**
+ * For controls the phone's stop sheet slides over. Hidden as well as covered, so
+ * a keyboard or a screen reader cannot land on something nobody can see, and
+ * only once the slide is over, so they do not blink out ahead of it. Coming back
+ * they are visible from the first frame.
+ */
+const UNDER_SHEET = "transition-[visibility] duration-500";
+
+/**
  * The tip jar. The same square as the rail's actions, so the column stays
  * straight, and at the top, furthest from the thumb, because it is an ask and
  * not a tool. `/informacio` says what it is for.
@@ -110,20 +118,19 @@ const KoFiLink = () => {
 const BusMap = () => {
   const {
     stops,
-    busPositions,
     preferidesStops,
     stopsError,
     retryStops,
     selectedStopId,
     debouncedSearchQuery,
     requestCloseStop,
+    peekDrawer,
   } = useBusFinder();
   const t = mapCopy[useLang()].shell;
   const { resolvedTheme } = useSettings();
   const isDesktop = useIsDesktop();
   const nav = useNavPanel();
   const colorByLine = useColorByLine();
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const {
     status,
     position,
@@ -179,53 +186,31 @@ const BusMap = () => {
     if (selectedStopId) requestCloseStop();
   };
 
-  // The field and the `Cerca` tab are one control, so a query typed straight
-  // into the field opens the same destination the tab does.
+  // Typing is what opens the results, and it drops an open stop's sheet out of
+  // their way.
   //
   // On the *debounced* edge rather than on focus. A bare focus handler would,
   // on desktop, evict an open timetable from the column's slot the moment
   // someone clicked into the field to clear a leftover query — and it would
   // open an empty panel before the first result had been asked for.
+  //
+  // Every new query, not only the first: closing the results leaves the text in
+  // the field, and typing on from there has to bring them back.
   const { open: openPanel } = nav;
-  const hasQuery = debouncedSearchQuery.trim().length > 0;
+  const query = debouncedSearchQuery.trim();
   useEffect(() => {
-    if (hasQuery) openPanel("search", "typing");
-  }, [hasQuery, openPanel]);
-
-  const openSearch = () => {
-    nav.open("search", "nav");
-    // After the commit that mounts the panel, so nothing it renders can take
-    // focus back off the field this tab is an alias for.
-    requestAnimationFrame(() => searchInputRef.current?.focus());
-  };
-
-  // A second tap on the live tab closes it — and must not re-focus the field,
-  // or the software keyboard springs back up over the map you just asked to see.
-  const onNavSelect = (panel: Parameters<typeof nav.open>[0]) => {
-    directions.close();
-    if (nav.isOpen(panel)) {
-      nav.close();
-      return;
-    }
-    if (panel === "search") {
-      openSearch();
-      return;
-    }
-    nav.open(panel, "nav");
-  };
+    if (!query) return;
+    openPanel("search", "typing");
+    peekDrawer();
+  }, [query, openPanel, peekDrawer]);
 
   const tools = (
     <>
       <div className="flex items-start gap-2">
         <div className="flex-1">
-          <SearchInput inputRef={searchInputRef} />
+          <SearchInput />
         </div>
-        {/* From `lg` only: below it the nav's `Configuració` tab is the door, and
-            two doors to one sheet is how you end up with two of the sheet. */}
-        <SettingsButton
-          onOpen={() => nav.open("settings", "tools")}
-          className="hidden lg:inline-flex"
-        />
+        <SettingsButton onOpen={() => nav.open("settings", "tools")} />
       </div>
       <BusRoutes />
       {stopsError && <StopsError onRetry={retryStops} />}
@@ -258,17 +243,15 @@ const BusMap = () => {
         the point of a map-first transit tool, so the chrome gathers into one
         floating column down the left and the map beside it stays live.
 
-        The column stops short of the bottom navigation below `lg` — it is the
-        search results, its one growing child, that would otherwise run under
-        the bar. `--nav-height` is `0px` from `lg`, so this one offset is right
-        in both layouts with no breakpoint of its own.
+        On a phone it spans the window and only its two ends hold anything: the
+        search at the top, the page links at the bottom.
 
-        From `lg` the bottom inset is 32px, not 16: the column's last card sits
-        over the map's bottom-left corner, where Google's logo is (26px tall,
-        and the Maps terms want it visible). The right rail uses the same inset
-        so the two keep one bottom line.
+        The links keep a 32px bottom inset, not 16: they sit over the map's
+        bottom-left corner, where Google's logo is (26px tall, and the Maps terms
+        want it visible). The right rail uses the same inset so the two keep one
+        bottom line.
       */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[var(--nav-height)] z-10 flex flex-col lg:w-[28rem] lg:gap-3 lg:p-4 lg:pb-8">
+      <div className="pointer-events-none absolute inset-x-0 top-0 bottom-0 z-10 flex flex-col lg:w-[28rem] lg:gap-3 lg:p-4 lg:pb-8">
         {/* Directions bring their own two fields; the stop search above them
             would be a third, asking a different question. */}
         {!directions.isOpen && (
@@ -278,7 +261,11 @@ const BusMap = () => {
               // Below `md` this card has no surface of its own — it is painted
               // onto the map. With results underneath it that leaves the search
               // field floating over an opaque list, so it takes one on demand.
-              nav.isOpen("search") && "bg-card",
+              nav.isOpen("search") && "bg-card max-md:rounded-none",
+              // The strip of map above a sheet at full height is shorter than
+              // this card, so it would show as a row of cut-off controls.
+              UNDER_SHEET,
+              "[[data-sheet=full]_&]:invisible",
             )}
           >
             {tools}
@@ -298,8 +285,8 @@ const BusMap = () => {
           {isDesktop && desktopSlot}
         </div>
 
-        {/* The phone's search results: a plain surface between the tools card
-            and the bar, not a drawer. The field it belongs to is *outside* it,
+        {/* The phone's search results: a plain surface under the tools card,
+            not a drawer. The field it belongs to is *outside* it,
             at the top of the map, and a drawer would focus-trap that field out
             of reach — you would have to switch off the scrim, the trap and the
             auto-focus, which is everything a drawer is. It also keeps a third
@@ -310,7 +297,15 @@ const BusMap = () => {
           </div>
         )}
 
-        <DesktopNav className="pointer-events-auto" />
+        <MapNav
+          className={cn(
+            "pointer-events-auto mx-4 mt-auto mb-8 self-start lg:m-0 lg:self-stretch",
+            (nav.isOpen("search") || directionsFullScreen) && "max-lg:hidden",
+            // Behind the sheet at every height it rests at.
+            UNDER_SHEET,
+            "[[data-sheet]_&]:invisible",
+          )}
+        />
       </div>
 
       <MapComponent
@@ -340,11 +335,8 @@ const BusMap = () => {
           {preferidesStops.length > 0 && (
             <MapPinsRenderer stops={preferidesStops} />
           )}
-          {busPositions.length > 0 && !directions.isOpen && (
-            <BusMarkersRenderer
-              positions={busPositions}
-              colorByLine={colorByLine}
-            />
+          {!directions.isOpen && (
+            <BusMarkersRenderer colorByLine={colorByLine} />
           )}
           <UserLocationLayer
             position={position}
@@ -362,13 +354,16 @@ const BusMap = () => {
 
       {/* The map's right rail: one column of 48px squares in the bottom-right
           corner, quietest control at the top and the primary action nearest
-          the thumb. Same insets as the desktop column, so the two share their
-          lines. The bottom offset clears the bar below `lg` and collapses to
-          nothing from `lg`, where `--nav-height` is `0px` and there is no
-          bar. */}
+          the thumb. Same insets as the column, so the two share their lines.
+          `--map-bottom` lifts it to just above the stop sheet's smallest height,
+          and it moves with vaul's own duration and curve so the two travel
+          together. */}
       <div
         className={cn(
-          "pointer-events-none absolute right-0 bottom-[var(--nav-height)] z-10 flex flex-col gap-3 p-4 lg:pb-8",
+          "pointer-events-none absolute right-0 bottom-0 z-10 flex -translate-y-(--map-bottom) flex-col gap-3 p-4",
+          "transition-[translate,visibility] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]",
+          "[[data-sheet=full]_&]:invisible [[data-sheet=mid]_&]:invisible",
+          nav.isOpen("search") && "max-lg:hidden",
           directionsFullScreen && "hidden",
         )}
       >
@@ -410,12 +405,6 @@ const BusMap = () => {
         )}
       </div>
 
-      <MapNav
-        active={nav.panel}
-        onSelect={onNavSelect}
-        visible={nav.barVisible && !directionsFullScreen}
-      />
-
       {DIRECTIONS_ENABLED && directionsFullScreen && (
         <DirectionsPanel
           variant="overlay"
@@ -425,7 +414,6 @@ const BusMap = () => {
         />
       )}
 
-      {/* Mounted once, for both doors: the gear from `lg`, the nav tab below it. */}
       <SettingsSurface
         open={nav.isOpen("settings")}
         onOpenChange={(open) => {
