@@ -41,10 +41,6 @@ const CookieBanner = () => {
   const { status, hydrated, accept, decline } = useCookieConsent();
   const t = mapCopy[useLang()];
 
-  // Nothing at all until localStorage has been read: rendering the notice first
-  // and pulling it away a tick later is worse than showing it a tick late.
-  if (!hydrated) return null;
-
   // Answered is answered, either way. Revisiting the choice happens in the
   // settings panel now, so there is nothing left for this to render.
   if (status !== "unset") return null;
@@ -52,9 +48,14 @@ const CookieBanner = () => {
   return (
     <section
       aria-label={t.cookieBanner.label}
+      // It is in every page's HTML, and must not become the search snippet.
+      data-nosnippet
       className={cn(
         ANCHOR,
         "bg-card text-card-foreground inset-x-4 flex gap-3 rounded-xl border p-4 shadow-lg md:right-auto md:left-6 md:w-sm lg:right-6 lg:left-auto",
+        // Until localStorage is read, the script in `layout.tsx` is what knows
+        // that this device has already answered.
+        !hydrated && "in-data-consent-answered:hidden",
       )}
     >
       {/* The same amber chip the line strip uses for the saved stops, because
