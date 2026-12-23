@@ -295,7 +295,7 @@ An arrival is `{ minutos, adaptada, real }` plus, when `real` is `"N"`, `hora` a
 
 Facts the project depends on:
 
-- It answers with every line serving the stop, whichever line the URL names. `stops.nextArrivals` relies on that to spend one request per stop, and `schedule-contract.test.ts` pins it.
+- It answers with every line serving the stop, whichever line the URL names. `stop-boards.ts` relies on that to spend one request per stop, and `schedule-contract.test.ts` pins it.
 - When the line named has no service, or is dormant, it answers a sentinel: `[{"idLinea":"N","desc_linea":"","trayectos":{},"incidencias":null,"selected":0}]`.
 - Not every `real: "S"` entry is live. Past the first few, `"S"` entries are countdowns to timetable times.
 - A list reaches about 1 to 2.5 hours ahead, with about 5 entries per journey.

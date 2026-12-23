@@ -11,6 +11,7 @@ vi.mock("../lib/stop-schedule", async (importOriginal) => {
   return { ...actual, getStopSchedule: vi.fn() };
 });
 
+import { LOW_PRIORITY_HEADER } from "@moventis/shared";
 import { createCaller } from "../root";
 import { getStopSchedule } from "../lib/stop-schedule";
 import { clearStopBoards } from "../lib/stop-boards";
@@ -404,232 +405,82 @@ describe("stops.getFromTimetable", () => {
 });
 
 /**
- * The map pin's next-bus pill. Everything here defends the one property that
- * makes it affordable: **one** upstream request per stop, where `get` spends
- * one per route.
+ * The same procedure serves the map pins and the drawer, so that the browser
+ * holds one entry per stop.
  */
-describe("stops.nextArrivals", () => {
-  interface ArrivalStop {
-    id: string;
-    externalId: string;
-    name: string;
-    deletedAt: Date | null;
-    routes: {
-      code: string;
-      externalId: string;
-      operatingDays: { date: Date }[];
-    }[];
+describe("stops.get as the one read of a stop", () => {
+  function caller(headers: Headers) {
+    const findUnique = vi.fn().mockResolvedValue({
+      ...twoRouteStop,
+      routes: twoRouteStop.routes.map((r) => ({
+        ...r,
+        name: `line ${r.code}`,
+        color: "#000000",
+        path: [[41.6, 0.6]],
+      })),
+    });
+    return createCaller({ db: { stop: { findUnique } }, headers } as never)
+      .stops;
   }
 
-  const stop: ArrivalStop = {
-    id: "s1",
-    externalId: "10219",
-    name: "Onze de Setembre",
-    deletedAt: null,
-    routes: [
-      { code: "2", externalId: "130", operatingDays: operating(0) },
-      { code: "6", externalId: "134", operatingDays: operating(0) },
-    ],
-  };
+  it("leaves route geometry out", async () => {
+    mockedSchedule.mockResolvedValue(wholeStop);
 
-  function caller(s: ArrivalStop | null) {
-    const findUnique = vi.fn((_args: Record<string, unknown>) =>
-      Promise.resolve(s),
+    const result = await caller(new Headers()).get({ externalId: "10211" });
+
+    expect(result.routes).toEqual([
+      { code: "1", name: "line 1", color: "#000000" },
+      { code: "9", name: "line 9", color: "#000000" },
+    ]);
+  });
+
+  it("says when the board was read and how old it is", async () => {
+    mockedSchedule.mockResolvedValue(wholeStop);
+    const stops = caller(new Headers());
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-02T10:00:00Z"));
+
+    const first = await stops.get({ externalId: "10211" });
+    vi.setSystemTime(new Date("2026-03-02T10:00:12Z"));
+    const second = await stops.get({ externalId: "10211" });
+    vi.useRealTimers();
+
+    expect(first.ageMs).toBe(0);
+    expect(second.fetchedAt).toBe(first.fetchedAt);
+    expect(second.ageMs).toBe(12_000);
+    expect(mockedSchedule).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["low", new Headers({ [LOW_PRIORITY_HEADER]: "1" })],
+    ["high", new Headers()],
+  ])(
+    "queues the Moventis request as %s priority",
+    async (priority, headers) => {
+      mockedSchedule.mockResolvedValue(wholeStop);
+
+      await caller(headers).get({ externalId: "10211" });
+
+      expect(mockedSchedule).toHaveBeenCalledWith("10211", "101", { priority });
+    },
+  );
+
+  it("raises a pin's pending request when the stop is asked for", async () => {
+    let answer!: (schedules: Schedules) => void;
+    mockedSchedule.mockReturnValue(
+      new Promise((resolve) => (answer = resolve)),
     );
-    const db = { stop: { findUnique } };
-    return {
-      findUnique,
-      call: createCaller({ db, headers: new Headers() } as never).stops
-        .nextArrivals,
-    };
-  }
 
-  /** One line's journeys, each entry a number of seconds from now. */
-  function line(code: string, ext: string, offsets: number[]): Schedules[0] {
-    return {
-      externalLineId: ext,
-      lineCode: code,
-      lineName: `line ${code}`,
-      selected: false,
-      incidencias: null,
-      journeys: [
-        {
-          name: "dest",
-          scheduledTimes: offsets.map((s) => ({
-            arrivalTime: new Date(Date.now() + s * 1000),
-            isRealTime: true,
-            accessible: null,
-          })),
-        },
-      ],
-    };
-  }
-
-  it("spends one upstream request for the whole stop", async () => {
-    mockedSchedule.mockResolvedValue([
-      line("2", "130", [240]),
-      line("6", "134", [60]),
-    ]);
-    const { call } = caller(stop);
-
-    const result = await call({ externalId: "10219" });
-
-    // `GetTiemposParada` answers with every line at the stop whatever route it
-    // is asked about, so asking once is the whole budget of this feature. A
-    // second call here is 2x the throttle cost per visible pin — with 15 pins
-    // that is the difference between 15 and 30 requests a minute.
-    expect(mockedSchedule).toHaveBeenCalledTimes(1);
-    expect(result.lines.map((l) => l.lineCode)).toEqual(["6", "2"]);
-  });
-
-  it("reports the soonest future arrival of each line, soonest line first", async () => {
-    mockedSchedule.mockResolvedValue([
-      line("2", "130", [600, 180, 900]),
-      line("6", "134", [420]),
-    ]);
-    const { call } = caller(stop);
-
-    const result = await call({ externalId: "10219" });
-
-    expect(result.lines).toHaveLength(2);
-    expect(result.lines[0]?.lineCode).toBe("2");
-    expect(result.lines[1]?.lineCode).toBe("6");
-  });
-
-  it("drops arrivals that have already passed", async () => {
-    mockedSchedule.mockResolvedValue([line("2", "130", [-120, 300])]);
-    const { call } = caller(stop);
-
-    const result = await call({ externalId: "10219" });
-
-    // A bus that left is not the next bus. Taking the list's first entry
-    // blindly would pin a negative countdown to the marker.
-    expect(result.lines).toHaveLength(1);
-    expect(result.lines[0]?.arrivalTime.getTime()).toBeGreaterThan(Date.now());
-  });
-
-  it("omits a line whose every arrival has passed", async () => {
-    mockedSchedule.mockResolvedValue([
-      line("2", "130", [-300]),
-      line("6", "134", [120]),
-    ]);
-    const { call } = caller(stop);
-
-    await expect(call({ externalId: "10219" })).resolves.toMatchObject({
-      lines: [{ lineCode: "6" }],
+    const pin = caller(new Headers({ [LOW_PRIORITY_HEADER]: "1" })).get({
+      externalId: "10211",
     });
-  });
+    await vi.waitFor(() => expect(mockedSchedule).toHaveBeenCalled());
+    const ticket = mockedSchedule.mock.calls[0]![2];
+    const tap = caller(new Headers()).get({ externalId: "10211" });
+    await vi.waitFor(() => expect(ticket).toEqual({ priority: "high" }));
+    answer(wholeStop);
+    await Promise.all([pin, tap]);
 
-  it("ignores lines the stop does not serve", async () => {
-    mockedSchedule.mockResolvedValue([
-      line("2", "130", [300]),
-      // Moventis answers with lines from every city it operates in; Palma de
-      // Mallorca's 107 turns up in Lleida responses and is not at this stop.
-      line("107", "9107", [30]),
-    ]);
-    const { call } = caller(stop);
-
-    await expect(call({ externalId: "10219" })).resolves.toMatchObject({
-      lines: [{ lineCode: "2" }],
-    });
-  });
-
-  it("asks about a route that runs today when one does", async () => {
-    mockedSchedule.mockResolvedValue([]);
-    const { call } = caller({
-      ...stop,
-      routes: [
-        { code: "10", externalId: "138", operatingDays: [] },
-        { code: "2", externalId: "130", operatingDays: operating(0) },
-      ],
-    });
-
-    await call({ externalId: "10219" });
-
-    // Line 10 is dormant for the season; asking about its id can come back as
-    // the `{"idLinea":"N"}` sentinel, which parses to nothing — and the stop
-    // would report no buses although line 2 is running past it.
-    // `"low"` is part of the contract, not incidental: this fetch must yield to
-    // a drawer someone actually tapped.
-    expect(mockedSchedule).toHaveBeenCalledWith("10219", "130", {
-      priority: "low",
-    });
-  });
-
-  it("never probes a soft-deleted route", async () => {
-    mockedSchedule.mockResolvedValue([]);
-    const { findUnique, call } = caller(stop);
-
-    await call({ externalId: "10219" });
-
-    expect(findUnique.mock.calls[0]?.[0]).toMatchObject({
-      include: { routes: { where: { deletedAt: null } } },
-    });
-  });
-
-  it("says nothing, rather than failing, for a soft-deleted stop", async () => {
-    const { call } = caller({ ...stop, deletedAt: new Date() });
-
-    await expect(call({ externalId: "10219" })).resolves.toEqual({
-      externalId: "10219",
-      lines: [],
-    });
-    expect(mockedSchedule).not.toHaveBeenCalled();
-  });
-
-  it("says nothing for a stop whose routes are all withdrawn", async () => {
-    const { call } = caller({ ...stop, routes: [] });
-
-    await expect(call({ externalId: "10219" })).resolves.toEqual({
-      externalId: "10219",
-      lines: [],
-    });
-    expect(mockedSchedule).not.toHaveBeenCalled();
-  });
-
-  it("throws when the live fetch is unavailable", async () => {
-    mockedSchedule.mockResolvedValue(null);
-    const { call } = caller(stop);
-
-    // An outage must not reach a pin as "no bus is coming". The client renders
-    // no pill for a rejected query, which is honest; an empty `lines` would be
-    // a claim the server cannot support.
-    await expect(call({ externalId: "10219" })).rejects.toMatchObject({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Moventis unreachable",
-    });
-  });
-
-  it("is NOT_FOUND for an unknown externalId", async () => {
-    const { call } = caller(null);
-    await expect(call({ externalId: "nope" })).rejects.toMatchObject({
-      code: "NOT_FOUND",
-    });
-  });
-
-  it("reads the same board as the drawer", async () => {
-    mockedSchedule.mockResolvedValue([line("2", "130", [300])]);
-    const db = { stop: { findUnique: vi.fn().mockResolvedValue(stop) } };
-    const { stops } = createCaller({ db, headers: new Headers() } as never);
-
-    await stops.nextArrivals({ externalId: "10219" });
-    await stops.get({ externalId: "10219" });
-
-    expect(mockedSchedule).toHaveBeenCalledTimes(1);
-  });
-
-  it("shares one upstream request between callers asking about the same stop", async () => {
-    mockedSchedule.mockResolvedValue([line("2", "130", [300])]);
-    const { call } = caller(stop);
-
-    await Promise.all([
-      call({ externalId: "10219" }),
-      call({ externalId: "10219" }),
-    ]);
-
-    // Every viewer with this stop in frame refetches on their own 60 s timer.
-    // Without the shared entry the request count scales with the audience, on a
-    // FIFO queue the stop drawer is also waiting in.
     expect(mockedSchedule).toHaveBeenCalledTimes(1);
   });
 });

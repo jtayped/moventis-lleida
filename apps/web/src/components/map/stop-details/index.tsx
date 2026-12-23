@@ -1,4 +1,6 @@
 import { api } from "@/trpc/react";
+import { useQueryClient } from "@tanstack/react-query";
+import { getQueryKey } from "@trpc/react-query";
 import { DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import {
@@ -29,7 +31,17 @@ import { isNewStop, stopPath } from "@/lib/stops";
 import { Link } from "@/i18n/link";
 import { formatTimeAgo } from "@/lib/time";
 import { Button } from "@/components/ui/button";
-import type { PullCommit, Schedules } from "@moventis/shared";
+import {
+  soonestByLine,
+  type PullCommit,
+  type Schedules,
+} from "@moventis/shared";
+import {
+  freshFor,
+  isAwaitingAnother,
+  STOP_FRESH_MS,
+  takeOver,
+} from "@/lib/stop-live";
 import { useArrivalDrift, type DriftLookup } from "@/hooks/use-arrival-drift";
 import { useDrawerPull } from "@/hooks/use-drawer-pull";
 import { useSettings } from "@/hooks/use-settings";
@@ -186,6 +198,17 @@ const StopDetails = ({
     [routes],
   );
 
+  const queryClient = useQueryClient();
+  const queryKey = useMemo(
+    () => getQueryKey(api.stops.get, { externalId }, "query"),
+    [externalId],
+  );
+  // Read while rendering, before the query below subscribes: a pin's request
+  // may be in flight, and it is low priority.
+  const joined = useMemo(
+    () => isAwaitingAnother(queryClient, queryKey),
+    [queryClient, queryKey],
+  );
   const {
     data: live,
     isLoading,
@@ -204,8 +227,12 @@ const StopDetails = ({
       // Nothing to keep fresh while the phone is in a pocket, and a poll can
       // cost a live Moventis request.
       refetchIntervalInBackground: false,
+      staleTime: freshFor(STOP_FRESH_MS),
     },
   );
+  useEffect(() => {
+    if (joined) void takeOver(queryClient, queryKey, refetch);
+  }, [joined, queryClient, queryKey, refetch]);
 
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -213,7 +240,12 @@ const StopDetails = ({
     return () => clearInterval(id);
   }, []);
 
-  const liveExpired = isError && now - dataUpdatedAt > LIVE_MAX_AGE_MS;
+  // When the board was read, on this browser's clock.
+  const boardAt = live ? dataUpdatedAt - live.ageMs : 0;
+  // A held board can be long expired when the drawer opens on it, so the first
+  // failed attempt counts, not only the last retry.
+  const liveExpired =
+    (isError || failureCount > 0) && now - boardAt > LIVE_MAX_AGE_MS;
   const timetable = api.stops.getFromTimetable.useQuery(
     { externalId },
     {
@@ -232,7 +264,7 @@ const StopDetails = ({
   const getDrift = useArrivalDrift({
     stopExternalId: externalId,
     schedules: live?.schedules,
-    dataUpdatedAt,
+    fetchedAt: live?.fetchedAt,
     enabled: settings.arrivalDrift,
   });
 
@@ -267,20 +299,16 @@ const StopDetails = ({
    * Built from `filteredSchedules`, so a time that has already passed can
    * never become the headline.
    */
-  const nextByLine = useMemo(() => {
-    const next = new Map<string, Date>();
-    for (const line of filteredSchedules) {
-      for (const journey of line.journeys) {
-        for (const time of journey.scheduledTimes) {
-          const best = next.get(line.lineCode);
-          if (!best || time.arrivalTime.getTime() < best.getTime()) {
-            next.set(line.lineCode, time.arrivalTime);
-          }
-        }
-      }
-    }
-    return next;
-  }, [filteredSchedules]);
+  const nextByLine = useMemo(
+    () =>
+      new Map(
+        soonestByLine(filteredSchedules, now).map((next) => [
+          next.lineCode,
+          next.arrivalTime,
+        ]),
+      ),
+    [filteredSchedules, now],
+  );
 
   // Distinguishes "this stop has no schedules" from "the schedules we have are
   // all in the past" — the second is stale data, and says to refresh.
@@ -384,7 +412,7 @@ const StopDetails = ({
     );
   }
 
-  const ago = formatTimeAgo(dataUpdatedAt, lang);
+  const ago = formatTimeAgo(boardAt, lang);
 
   return (
     <StopDetailsShell variant={variant}>
@@ -396,7 +424,7 @@ const StopDetails = ({
         lines={details.routes}
         nextByLine={nextByLine}
         // The timetable was not "updated just now" in any sense a reader means.
-        dataUpdatedAt={isTimetable ? null : dataUpdatedAt}
+        dataUpdatedAt={isTimetable ? null : boardAt}
         isFetching={isFetching}
         refetch={refetch}
         variant={variant}
