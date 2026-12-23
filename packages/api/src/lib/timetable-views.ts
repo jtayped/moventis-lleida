@@ -289,23 +289,53 @@ export function stopDepartures(
   );
 }
 
+/**
+ * What a live board calls the journey one segment runs.
+ *
+ * A variant of two segments is one there-and-back trip under its outward name,
+ * "a - b". A live board gives the way back its own name, "b - a".
+ */
+export function journeyName(
+  description: string,
+  trayectoIds: number[],
+  trayectoId: number,
+): string {
+  const ends = description.split(" - ");
+  const isWayBack = trayectoIds.length === 2 && trayectoId === trayectoIds[1];
+  return isWayBack && ends.length === 2
+    ? `${ends[1]} - ${ends[0]}`
+    : description;
+}
+
+/**
+ * When a live board would list this segment at `stopId`: its departures, or its
+ * arrivals where it only finishes there.
+ */
+function boardTimesAt(timetable: StoredTimetable, stopId: string): number[] {
+  const last = timetable.stops.length - 1;
+  return timetable.stops.indexOf(stopId) === last
+    ? timesAt(timetable, [last])
+    : departuresAt(timetable, stopId);
+}
+
 /** Enough to plan the next while around, and about what a live board lists. */
 const UPCOMING_PER_JOURNEY = 5;
 
 export interface UpcomingRowInput extends TimetableRowInput {
   line: { externalId: string; code: string; name: string };
-  /** The variant's name from Moventis, which is what a live board calls the journey. */
+  /** {@link journeyName} of the row's segment. */
   journey: string;
 }
 
 /**
- * The next departures from one stop in the shape of a live board, for when
+ * The next buses at one stop in the shape of a live board, for when
  * there is no live board to show.
  *
  * Pass yesterday's rows along with today's: a night line's service day runs
  * past midnight. A line that has rows but nothing left to run comes back with
  * no journeys ("no buses"); a line with no rows at all is absent, because the
- * timetable has nothing to say about it.
+ * timetable has nothing to say about it. Lines come in code order, as they do
+ * on a live board.
  */
 export function upcomingSchedules(
   stopId: string,
@@ -324,7 +354,7 @@ export function upcomingSchedules(
     lines.set(line.externalId, entry);
 
     const nowSecond = serviceSecondOf(date, now);
-    const upcoming = departuresAt(timetable, stopId)
+    const upcoming = boardTimesAt(timetable, stopId)
       .filter((minute) => minute * 60 > nowSecond)
       .slice(0, UPCOMING_PER_JOURNEY)
       .map((minute) => instantAtServiceSecond(date, minute * 60).getTime());
@@ -334,7 +364,10 @@ export function upcomingSchedules(
     entry.journeys.set(journey, times);
   }
 
-  return [...lines.values()].map(({ line, journeys }) => ({
+  const byCode = [...lines.values()].sort((a, b) =>
+    a.line.code.localeCompare(b.line.code, undefined, { numeric: true }),
+  );
+  return byCode.map(({ line, journeys }) => ({
     externalLineId: line.externalId,
     lineCode: line.code,
     lineName: line.name,

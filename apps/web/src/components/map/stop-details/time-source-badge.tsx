@@ -3,6 +3,14 @@ import { cn } from "@/lib/utils";
 import { useLang } from "@/i18n/lang-context";
 import { stopDetailsCopy } from "@/i18n/copy/stop-details";
 
+/** The pulsing green dot that means "live" across the app. */
+export const LiveDot = () => (
+  <span aria-hidden className="relative flex size-1.5 shrink-0">
+    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75 motion-reduce:animate-none" />
+    <span className="relative inline-flex size-1.5 rounded-full bg-emerald-500" />
+  </span>
+);
+
 /**
  * States, in words, where one arrival time came from.
  *
@@ -50,10 +58,7 @@ export default function TimeSourceBadge({
         )}
         title={t.liveTitle}
       >
-        <span aria-hidden className="relative flex size-1.5 shrink-0">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-75" />
-          <span className="relative inline-flex size-1.5 rounded-full bg-emerald-500" />
-        </span>
+        <LiveDot />
         <Label>{t.live}</Label>
       </span>
     );

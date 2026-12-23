@@ -9,6 +9,7 @@ import {
   pickServiceDays,
   stopDepartures,
   typicalHeadway,
+  journeyName,
   upcomingSchedules,
   type TimetableRowInput,
 } from "./timetable-views";
@@ -269,6 +270,18 @@ describe("stopDepartures", () => {
   });
 });
 
+describe("journeyName", () => {
+  it.each([
+    ["a - b", [2, 3], 2, "a - b"],
+    ["a - b", [2, 3], 3, "b - a"],
+    ["a - b", [9], 9, "a - b"],
+    ["a - b - c", [2, 3], 3, "a - b - c"],
+    ["loop", [2, 3], 3, "loop"],
+  ])("names %s %j segment %i as %s", (description, ids, id, expected) => {
+    expect(journeyName(description, ids, id)).toBe(expected);
+  });
+});
+
 describe("upcomingSchedules", () => {
   const line2 = {
     line: { externalId: "130", code: "2", name: "ronda" },
@@ -318,6 +331,35 @@ describe("upcomingSchedules", () => {
     const next = line!.journeys[0]!.scheduledTimes[0]!.arrivalTime.getTime();
     expect(next).toBeGreaterThan(now.getTime());
     expect(next - now.getTime()).toBeLessThan(2 * 60 * 60 * 1000);
+  });
+
+  it("lists the arrivals where a segment only finishes", () => {
+    const oneWay = {
+      stops: ["a", "b"],
+      trips: [{ id: 1, times: [600, 615] }],
+    };
+    const [line] = upcomingSchedules(
+      "b",
+      [{ ...line2, timetable: oneWay }],
+      new Date("2026-10-05T04:00:00Z"),
+    );
+    // 10:15 in Lleida.
+    expect(line!.journeys[0]!.scheduledTimes[0]!.arrivalTime).toEqual(
+      new Date("2026-10-05T08:15:00Z"),
+    );
+  });
+
+  it("orders lines by number, as a live board does", () => {
+    const as = (code: string) => ({
+      ...line2,
+      line: { externalId: code, code, name: code },
+    });
+    const now = new Date("2026-10-05T04:00:00Z");
+    expect(
+      upcomingSchedules(terminal, ["10", "2", "n1", "1"].map(as), now).map(
+        (l) => l.lineCode,
+      ),
+    ).toEqual(["1", "2", "10", "n1"]);
   });
 
   it("keeps a line with nothing left to run, without journeys", () => {

@@ -10,6 +10,7 @@ import {
   isAwaitingAnother,
   STOP_FRESH_MS,
   takeOver,
+  timetableWhileWaiting,
 } from "./stop-live";
 
 const queryKey = ["stops.get", "10219"];
@@ -113,5 +114,45 @@ describe("how long a held board stays fresh", () => {
 
   it("leaves alone a stop nothing is being asked about", () => {
     expect(isAwaitingAnother(held(90_000), queryKey)).toBe(false);
+  });
+});
+
+describe("the timetable shown while live times load", () => {
+  const now = Date.parse("2026-10-05T10:00:00Z");
+  const line = (lineCode: string, ...journeys: number[][]) => ({
+    externalLineId: lineCode,
+    lineCode,
+    lineName: `line ${lineCode}`,
+    incidencias: null,
+    selected: false,
+    journeys: journeys.map((minutes, i) => ({
+      name: `journey ${i}`,
+      scheduledTimes: minutes.map((m) => ({
+        arrivalTime: new Date(now + m * 60_000),
+        isRealTime: false,
+        accessible: null,
+      })),
+    })),
+  });
+  const shown = (...lines: ReturnType<typeof line>[]) =>
+    timetableWhileWaiting(lines, now).map((l) => [
+      l.lineCode,
+      ...l.journeys.map((j) =>
+        j.scheduledTimes.map((t) => (t.arrivalTime.getTime() - now) / 60_000),
+      ),
+    ]);
+
+  it("leaves the first place to the live bus and drops passed times", () => {
+    expect(shown(line("1", [-2, 5, 20, 35, 50, 65]))).toEqual([
+      ["1", [5, 20, 35, 50]],
+    ]);
+  });
+
+  it("leaves out journeys a live board would not list yet", () => {
+    expect(shown(line("6", [10, 400], [600]))).toEqual([["6", [10, 400]]]);
+  });
+
+  it("says nothing about a line with no buses in reach", () => {
+    expect(shown(line("9"), line("6", [600]), line("4", [-1]))).toEqual([]);
   });
 });

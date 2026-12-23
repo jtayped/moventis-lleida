@@ -45,6 +45,7 @@ const ca = {
     line: (code: string) => `línia ${code}`,
     refresh: "actualitza les hores",
     close: "tanca",
+    awaitingLive: "carregant les hores en directe…",
   },
   lastUpdated: "actualitzat",
   error: {
@@ -157,6 +158,7 @@ const es: StopDetailsCopy = {
     line: (code: string) => `línea ${code}`,
     refresh: "actualizar las horas",
     close: "cerrar",
+    awaitingLive: "cargando las horas en directo…",
   },
   lastUpdated: "actualizado",
   error: {

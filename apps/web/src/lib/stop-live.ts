@@ -1,4 +1,5 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import type { Schedules } from "@moventis/shared";
 
 /**
  * A stop board younger than this is shown as it is. It is the drawer's own
@@ -43,4 +44,39 @@ export async function takeOver(
 ) {
   await client.cancelQueries({ queryKey, exact: true });
   await refetch();
+}
+
+/**
+ * How long a stop with no live times waits before showing its timetable. A
+ * board the server already holds answers sooner than this, and should not be
+ * preceded by a flash of printed times.
+ */
+export const TIMETABLE_GRACE_MS = 250;
+
+/** Live boards leave out a journey whose next bus is further away than this. */
+const LIVE_REACH_MS = 3 * 60 * 60_000;
+
+/**
+ * The timetable as it is shown while the live board loads: only what that board
+ * is likely to list too, so little appears just to vanish. A line with no
+ * journeys is left out, since the board may still have a late bus for it. One
+ * time fewer per journey than the timetable gives, because a placeholder for
+ * the next live bus takes the first place.
+ */
+export function timetableWhileWaiting(
+  schedules: Schedules,
+  now: number,
+): Schedules {
+  return schedules.flatMap((line) => {
+    const journeys = line.journeys.flatMap((journey) => {
+      const due = journey.scheduledTimes.filter(
+        (time) => time.arrivalTime.getTime() > now,
+      );
+      const next = due[0]?.arrivalTime.getTime();
+      return next !== undefined && next - now <= LIVE_REACH_MS
+        ? [{ ...journey, scheduledTimes: due.slice(0, 4) }]
+        : [];
+    });
+    return journeys.length > 0 ? [{ ...line, journeys }] : [];
+  });
 }
