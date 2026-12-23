@@ -2,7 +2,8 @@ import { Accessibility } from "lucide-react";
 import { driftMinutes, type ArrivalDrift } from "@moventis/shared";
 import { Card } from "@/components/ui/card";
 import CountdownTimer from "../../ui/countdown";
-import TimeSourceBadge from "./time-source-badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import TimeSourceBadge, { LiveDot } from "./time-source-badge";
 import { formatRelativeTime, formatAbsoluteTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { useLang } from "@/i18n/lang-context";
@@ -153,5 +154,24 @@ export const ArrivalTimeCard = ({
     </Card>
   );
 };
+
+/**
+ * Holds the place of a journey's next live bus while its time loads. The rows
+ * are as tall as the headline card's, so nothing moves when the bus arrives.
+ */
+export const LiveCardSkeleton = () => (
+  <Card
+    aria-hidden
+    className="border-foreground/20 bg-foreground/[0.04] flex h-auto flex-col items-center gap-0.5 p-2 py-4"
+  >
+    <span className="flex h-9 items-center">
+      <Skeleton className="bg-foreground/15 h-7 w-28 motion-reduce:animate-none" />
+    </span>
+    <span className="flex h-5 items-center gap-1">
+      <LiveDot />
+      <Skeleton className="bg-foreground/15 h-3 w-10 motion-reduce:animate-none" />
+    </span>
+  </Card>
+);
 
 export default ArrivalTimeCard;

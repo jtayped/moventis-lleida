@@ -1,5 +1,5 @@
 import { Badge } from "@/components/ui/badge";
-import ArrivalTimeCard from "./arrival-time-item";
+import ArrivalTimeCard, { LiveCardSkeleton } from "./arrival-time-item";
 import type { Schedules } from "@moventis/shared";
 import type { DriftLookup } from "@/hooks/use-arrival-drift";
 import { getContrastTextColor } from "@/lib/contrast";
@@ -12,6 +12,8 @@ interface StopScheduleLineProps {
   color: string;
   now: number;
   getDrift: DriftLookup;
+  /** The live times are still loading, and these are the timetable's. */
+  awaitingLive: boolean;
 }
 
 export const StopScheduleLine = ({
@@ -19,6 +21,7 @@ export const StopScheduleLine = ({
   color,
   now,
   getDrift,
+  awaitingLive,
 }: StopScheduleLineProps) => {
   const t = stopDetailsCopy[useLang()].lineSchedule;
   return (
@@ -56,16 +59,21 @@ export const StopScheduleLine = ({
             // object identity, and two buses of one journey can share a minute.
             // Past times are already gone — these lines come from
             // `filteredSchedules` in `index.tsx`.
-            const leadTime = journeyGroup.scheduledTimes.reduce<
-              (typeof journeyGroup.scheduledTimes)[number] | undefined
-            >(
-              (soonest, t) =>
-                !soonest ||
-                t.arrivalTime.getTime() < soonest.arrivalTime.getTime()
-                  ? t
-                  : soonest,
-              undefined,
-            );
+            //
+            // None while the live times load: a printed time in that place
+            // would read as the next bus, and then change.
+            const leadTime = awaitingLive
+              ? undefined
+              : journeyGroup.scheduledTimes.reduce<
+                  (typeof journeyGroup.scheduledTimes)[number] | undefined
+                >(
+                  (soonest, t) =>
+                    !soonest ||
+                    t.arrivalTime.getTime() < soonest.arrivalTime.getTime()
+                      ? t
+                      : soonest,
+                  undefined,
+                );
             const otherTimes = journeyGroup.scheduledTimes.filter(
               (t) => t !== leadTime,
             );
@@ -75,6 +83,7 @@ export const StopScheduleLine = ({
                 <h4 className="text-muted-foreground mb-2 text-sm font-medium capitalize">
                   {journeyGroup.name}
                 </h4>
+                {awaitingLive && <LiveCardSkeleton />}
                 {leadTime && (
                   <ArrivalTimeCard
                     journey={leadTime}
@@ -85,7 +94,11 @@ export const StopScheduleLine = ({
                 )}
                 {otherTimes.length > 0 && (
                   <div
-                    className={leadTime ? "mt-2 grid gap-2" : "grid gap-2"}
+                    className={
+                      leadTime || awaitingLive
+                        ? "mt-2 grid gap-2"
+                        : "grid gap-2"
+                    }
                     style={{
                       gridTemplateColumns:
                         "repeat(auto-fill, minmax(100px, 1fr))",

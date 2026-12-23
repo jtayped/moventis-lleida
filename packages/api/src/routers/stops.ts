@@ -9,7 +9,7 @@ import {
 import { normalizeText } from "../lib/stop-schedule";
 import { fetchStopBoard } from "../lib/stop-boards";
 import { TRPCError } from "@trpc/server";
-import { upcomingSchedules } from "../lib/timetable-views";
+import { journeyName, upcomingSchedules } from "../lib/timetable-views";
 import { utcStartOfLocalDay } from "../lib/zoned-time";
 import type { createTRPCContext } from "../trpc";
 
@@ -107,7 +107,15 @@ async function loadTimetableSchedules(
       return [
         {
           line: route,
-          journey: normalizeText(variant?.description ?? route.name),
+          journey: normalizeText(
+            variant
+              ? journeyName(
+                  variant.description,
+                  variant.trayectoIds,
+                  row.trayectoId,
+                )
+              : route.name,
+          ),
           trayectoId: row.trayectoId,
           date: row.date.toISOString().slice(0, 10),
           timetable,

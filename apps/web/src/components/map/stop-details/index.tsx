@@ -41,6 +41,8 @@ import {
   isAwaitingAnother,
   STOP_FRESH_MS,
   takeOver,
+  TIMETABLE_GRACE_MS,
+  timetableWhileWaiting,
 } from "@/lib/stop-live";
 import { useArrivalDrift, type DriftLookup } from "@/hooks/use-arrival-drift";
 import { useDrawerPull } from "@/hooks/use-drawer-pull";
@@ -58,11 +60,13 @@ const ScheduleGroup = ({
   colorMap,
   now,
   getDrift,
+  awaitingLive,
 }: {
   lines: Schedules;
   colorMap: Map<string, string>;
   now: number;
   getDrift: DriftLookup;
+  awaitingLive: boolean;
 }) => (
   <div className="divide-border divide-y">
     {lines.map((line) => (
@@ -72,6 +76,7 @@ const ScheduleGroup = ({
         color={colorMap.get(line.lineCode) ?? "#888888"}
         now={now}
         getDrift={getDrift}
+        awaitingLive={awaitingLive}
       />
     ))}
   </div>
@@ -214,7 +219,9 @@ const StopDetails = ({
     isLoading,
     isFetching,
     isError,
+    isPaused,
     failureCount,
+    errorUpdateCount,
     dataUpdatedAt,
     refetch,
   } = api.stops.get.useQuery(
@@ -249,14 +256,28 @@ const StopDetails = ({
   const timetable = api.stops.getFromTimetable.useQuery(
     { externalId },
     {
-      // From the first failed attempt, not once the retries run out: each one
-      // can take Moventis's whole timeout, and someone is waiting at the stop.
-      enabled: live ? liveExpired : failureCount > 0,
+      // Alongside the first live request, not after it: Moventis takes seconds
+      // to answer, and someone is waiting at the stop.
+      enabled: !live || liveExpired,
       refetchInterval: 60_000,
     },
   );
   const details = live && !liveExpired ? live : (timetable.data ?? live);
   const isTimetable = !!details && details !== live;
+  // Not failed, only slow. `failureCount` goes back to zero each time a stop
+  // with no live times is polled again, so past errors count too. Offline, the
+  // request is paused and never fails.
+  const awaitingLive =
+    !live && !isPaused && failureCount === 0 && errorUpdateCount === 0;
+
+  const [graceOverFor, setGraceOverFor] = useState<string>();
+  useEffect(() => {
+    const id = setTimeout(
+      () => setGraceOverFor(externalId),
+      TIMETABLE_GRACE_MS,
+    );
+    return () => clearTimeout(id);
+  }, [externalId]);
 
   // Fed the unfiltered schedules on purpose: the drift alignment compares each
   // refresh's whole list against the previous one, and handing it the filtered
@@ -270,6 +291,7 @@ const StopDetails = ({
 
   const filteredSchedules = useMemo(() => {
     if (!details?.schedules) return [];
+    if (awaitingLive) return timetableWhileWaiting(details.schedules, now);
     return details.schedules.flatMap((line) => {
       const journeys = line.journeys
         .map((journey) => ({
@@ -286,7 +308,7 @@ const StopDetails = ({
       if (journeys.length === 0 && line.journeys.length > 0) return [];
       return [{ ...line, journeys }];
     });
-  }, [details, now]);
+  }, [details, now, awaitingLive]);
 
   /**
    * The soonest bus per *line*, for the strip at the top of the drawer.
@@ -387,7 +409,18 @@ const StopDetails = ({
     return "error";
   }, [relevantLines, lineBusStatus]);
 
-  if (!details && (isLoading || timetable.isLoading)) {
+  const nothingToShowYet = awaitingLive
+    ? graceOverFor !== externalId || filteredSchedules.length === 0
+    : !details && (isLoading || timetable.isLoading);
+  // The legend explains the waiting state's badges, and stays for the live
+  // times too: removing it as they arrive would move the list under a finger.
+  const [legendFor, setLegendFor] = useState<string>();
+  const isWaitingShown = awaitingLive && !nothingToShowYet;
+  useEffect(() => {
+    if (isWaitingShown) setLegendFor(externalId);
+  }, [isWaitingShown, externalId]);
+
+  if (nothingToShowYet) {
     return (
       <>
         <SrLabels variant={variant} />
@@ -425,12 +458,13 @@ const StopDetails = ({
         nextByLine={nextByLine}
         // The timetable was not "updated just now" in any sense a reader means.
         dataUpdatedAt={isTimetable ? null : boardAt}
+        awaitingLive={awaitingLive}
         isFetching={isFetching}
         refetch={refetch}
         variant={variant}
       />
 
-      {isTimetable ? (
+      {awaitingLive ? null : isTimetable ? (
         <RetryNotice isFetching={isFetching} refetch={refetch}>
           {t.timetableOnly}
         </RetryNotice>
@@ -455,7 +489,7 @@ const StopDetails = ({
       {/* A missing line looks exactly like a line with no buses left today, so
           it has to be named, or the person waits for a bus the drawer never
           mentions. */}
-      {details.failedRoutes.length > 0 && (
+      {!awaitingLive && details.failedRoutes.length > 0 && (
         <RetryNotice isFetching={isFetching} refetch={refetch}>
           {t.partial(details.failedRoutes, t.joinLines(details.failedRoutes))}
         </RetryNotice>
@@ -463,13 +497,15 @@ const StopDetails = ({
 
       <StopNavigation externalId={externalId} />
 
-      {isBusLocationEnabled && !details.deletedAt && !isTimetable && (
-        <LiveBusStatus
-          status={liveStatus}
-          count={liveCount}
-          approximateCount={liveApproximateCount}
-        />
-      )}
+      {isBusLocationEnabled &&
+        !details.deletedAt &&
+        (!isTimetable || awaitingLive) && (
+          <LiveBusStatus
+            status={liveStatus}
+            count={liveCount}
+            approximateCount={liveApproximateCount}
+          />
+        )}
 
       {details.deletedAt && (
         <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
@@ -505,7 +541,8 @@ const StopDetails = ({
           {/* Inside the scroller, not pinned above it: this is a key you read
               once, and on a phone every fixed row above the timetable is a row
               the timetable does not get. */}
-          {hasTimetableOnlyTime && !isTimetable && <ScheduleLegend />}
+          {(hasTimetableOnlyTime || legendFor === externalId) &&
+            (!isTimetable || awaitingLive) && <ScheduleLegend />}
           {filteredSchedules.length === 0 ? (
             <div className="text-muted-foreground py-8 text-center">
               {hadTimes ? (
@@ -538,6 +575,7 @@ const StopDetails = ({
                     colorMap={colorMap}
                     now={now}
                     getDrift={getDrift}
+                    awaitingLive={awaitingLive}
                   />
                 </div>
               )}
@@ -555,6 +593,7 @@ const StopDetails = ({
                     colorMap={colorMap}
                     now={now}
                     getDrift={getDrift}
+                    awaitingLive={awaitingLive}
                   />
                 </div>
               )}
@@ -565,6 +604,7 @@ const StopDetails = ({
               colorMap={colorMap}
               now={now}
               getDrift={getDrift}
+              awaitingLive={awaitingLive}
             />
           )}
           {/* The whole day's timetable, which this drawer never shows: it
