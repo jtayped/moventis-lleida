@@ -13,7 +13,8 @@ vi.mock("../lib/stop-schedule", async (importOriginal) => {
 
 import { createCaller } from "../root";
 import { getStopSchedule } from "../lib/stop-schedule";
-import { clearNextArrivalsCache } from "./stops";
+import { clearStopBoards } from "../lib/stop-boards";
+import { utcStartOfLocalDay } from "../lib/zoned-time";
 
 /**
  * `getByExternalIds` backs the saved-stops list, and both things it does
@@ -73,7 +74,18 @@ describe("stops.getByExternalIds", () => {
 
 const mockedSchedule = vi.mocked(getStopSchedule);
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.resetAllMocks();
+  clearStopBoards();
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** `OperatingDay` rows as stored: midnight UTC of the Lleida date. */
+function operating(...daysAgo: number[]) {
+  const today = utcStartOfLocalDay(new Date()).getTime();
+  return daysAgo.map((n) => ({ date: new Date(today - n * DAY_MS) }));
+}
 
 /** One line's schedules, as `getStopSchedule` would return them for `code`. */
 function scheduleFor(code: string, externalLineId: string): Schedules {
@@ -94,7 +106,12 @@ interface FakeStop {
   externalId: string;
   name: string;
   deletedAt: Date | null;
-  routes: { id: string; code: string; externalId: string }[];
+  routes: {
+    id: string;
+    code: string;
+    externalId: string;
+    operatingDays: { date: Date }[];
+  }[];
 }
 
 /** A stored `Timetable` row for one route, joined as the router reads it. */
@@ -128,77 +145,58 @@ function stopCaller(
   };
 }
 
+/** A route that runs today, unless given its own operating days. */
+function route(
+  code: string,
+  externalId: string,
+  operatingDays = operating(0),
+): FakeStop["routes"][number] {
+  return { id: `r${code}`, code, externalId, operatingDays };
+}
+
 const twoRouteStop: FakeStop = {
   id: "s1",
   externalId: "10211",
   name: "Ronda",
   deletedAt: null,
-  routes: [
-    { id: "r1", code: "1", externalId: "101" },
-    { id: "r9", code: "9", externalId: "137" },
-  ],
+  routes: [route("1", "101"), route("9", "137")],
 };
+
+const wholeStop = [...scheduleFor("1", "101"), ...scheduleFor("9", "137")];
+
+/** The route ids `getStopSchedule` was asked with, in order. */
+const askedRoutes = () => mockedSchedule.mock.calls.map((call) => call[1]);
 
 describe("stops.get", () => {
   it("never probes a soft-deleted route", async () => {
-    // Only `findMany` is wrapped by the `deletedAt: null` extension, so an included
-    // relation arrives unfiltered — a withdrawn route would be fetched from Moventis
-    // on every open of the stop, burning throttle slots on a line that no longer runs.
-    mockedSchedule.mockImplementation((_stop, routeExt) =>
-      Promise.resolve(scheduleFor(routeExt === "101" ? "1" : "9", routeExt)),
-    );
+    mockedSchedule.mockResolvedValue(wholeStop);
     const { findUnique, call } = stopCaller(twoRouteStop);
 
     await call({ externalId: "10211" });
 
-    expect(findUnique.mock.calls[0]?.[0]).toMatchObject({
-      include: { routes: { where: { deletedAt: null } } },
-    });
-    expect(mockedSchedule).toHaveBeenCalledTimes(2);
+    // The stop read for the response, then the one that picks the route to ask.
+    expect(findUnique.mock.calls.map((c) => c[0])).toMatchObject([
+      { include: { routes: { where: { deletedAt: null } } } },
+      { select: { routes: { where: { deletedAt: null } } } },
+    ]);
   });
 
-  it("names the routes whose live fetch failed", async () => {
-    mockedSchedule.mockImplementation((_stop, routeExt) =>
-      Promise.resolve(routeExt === "101" ? null : scheduleFor("9", "137")),
-    );
+  it("spends one upstream request on a stop with several lines", async () => {
+    mockedSchedule.mockResolvedValue([
+      ...wholeStop,
+      // A line from another city Moventis operates in.
+      ...scheduleFor("107", "9107"),
+    ]);
     const { call } = stopCaller(twoRouteStop);
 
     const result = await call({ externalId: "10211" });
 
-    // The timetable is short, not empty — without this the client shows line 9's
-    // times as the whole truth and line 1 silently vanishes from the stop.
-    expect(result.failedRoutes).toEqual(["1"]);
-    expect(result.timetableRoutes).toEqual([]);
-    expect(result.schedules).toHaveLength(1);
+    expect(mockedSchedule).toHaveBeenCalledTimes(1);
+    expect(result.schedules.map((s) => s.lineCode)).toEqual(["1", "9"]);
   });
 
-  it("fills a failed route in from the stored timetable", async () => {
-    mockedSchedule.mockImplementation((_stop, routeExt) =>
-      Promise.resolve(routeExt === "101" ? null : scheduleFor("9", "137")),
-    );
-    const { findMany, call } = stopCaller(twoRouteStop, [
-      timetableRow({ code: "1", externalId: "101" }),
-    ]);
-
-    const result = await call({ externalId: "10211" });
-
-    expect(findMany.mock.calls[0]?.[0].where).toMatchObject({
-      routeId: { in: ["r1"] },
-      stops: { has: "10211" },
-    });
-    expect(result.schedules.map((s) => s.lineCode)).toEqual(["9", "1"]);
-    expect(result.timetableRoutes).toEqual(["1"]);
-    expect(result.failedRoutes).toEqual([]);
-  });
-
-  it("does not report a failed route another route's answer already lists", async () => {
-    mockedSchedule.mockImplementation((_stop, routeExt) =>
-      Promise.resolve(
-        routeExt === "101"
-          ? null
-          : [...scheduleFor("1", "101"), ...scheduleFor("9", "137")],
-      ),
-    );
+  it("does not report a line the answer leaves out as failed", async () => {
+    mockedSchedule.mockResolvedValue(scheduleFor("9", "137"));
     const { findMany, call } = stopCaller(twoRouteStop);
 
     await expect(call({ externalId: "10211" })).resolves.toMatchObject({
@@ -208,13 +206,129 @@ describe("stops.get", () => {
     expect(findMany).not.toHaveBeenCalled();
   });
 
-  it("throws when every route's live fetch failed", async () => {
-    mockedSchedule.mockResolvedValue(null);
+  it("asks about a route that runs today, not a dormant one", async () => {
+    mockedSchedule.mockResolvedValue(wholeStop);
+    const { call } = stopCaller({
+      ...twoRouteStop,
+      routes: [route("1", "101", []), route("9", "137")],
+    });
+
+    await call({ externalId: "10211" });
+
+    expect(askedRoutes()).toEqual(["137"]);
+  });
+
+  it("asks another route after the no-service answer", async () => {
+    mockedSchedule.mockResolvedValueOnce([]).mockResolvedValue(wholeStop);
     const { call } = stopCaller(twoRouteStop);
+
+    const result = await call({ externalId: "10211" });
+
+    expect(askedRoutes()).toEqual(["101", "137"]);
+    expect(result.schedules).toHaveLength(2);
+  });
+
+  it("asks another route after a failed request", async () => {
+    mockedSchedule.mockResolvedValueOnce(null).mockResolvedValue(wholeStop);
+    const { call } = stopCaller(twoRouteStop);
+
+    const result = await call({ externalId: "10211" });
+
+    expect(askedRoutes()).toEqual(["101", "137"]);
+    expect(result.schedules).toHaveLength(2);
+    expect(result.failedRoutes).toEqual([]);
+  });
+
+  const manyRoutes = {
+    ...twoRouteStop,
+    routes: ["1", "4", "6", "7", "9"].map((code) => route(code, `10${code}`)),
+  };
+
+  it("gives up on an outage after two requests", async () => {
+    mockedSchedule.mockResolvedValue(null);
+    const { call } = stopCaller(manyRoutes);
 
     await expect(call({ externalId: "10211" })).rejects.toMatchObject({
       code: "INTERNAL_SERVER_ERROR",
       message: "Moventis unreachable",
+    });
+    expect(mockedSchedule).toHaveBeenCalledTimes(2);
+  });
+
+  it("is empty, after three requests, when no route has service", async () => {
+    mockedSchedule.mockResolvedValue([]);
+    const { call } = stopCaller(manyRoutes);
+
+    await expect(call({ externalId: "10211" })).resolves.toMatchObject({
+      schedules: [],
+      failedRoutes: [],
+    });
+    expect(mockedSchedule).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not read a failure and then no service as an empty stop", async () => {
+    mockedSchedule.mockResolvedValueOnce(null).mockResolvedValue([]);
+    const { call } = stopCaller(twoRouteStop);
+
+    await expect(call({ externalId: "10211" })).rejects.toMatchObject({
+      message: "Moventis unreachable",
+    });
+  });
+
+  describe("after midnight", () => {
+    afterEach(() => vi.useRealTimers());
+
+    /** 00:30 on Sunday 2026-10-04 in Lleida, still Saturday in UTC. */
+    function atHalfPastMidnight() {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-03T22:30:00Z"));
+    }
+
+    it("asks about the night line of yesterday's service day first", async () => {
+      atHalfPastMidnight();
+      mockedSchedule.mockResolvedValue(scheduleFor("n1", "717"));
+      const { findUnique, call } = stopCaller({
+        ...twoRouteStop,
+        routes: [route("1", "101"), route("n1", "717", operating(1))],
+      });
+
+      const result = await call({ externalId: "10211" });
+
+      expect(askedRoutes()).toEqual(["717"]);
+      expect(result.schedules.map((s) => s.lineCode)).toEqual(["n1"]);
+      expect(findUnique.mock.calls[1]?.[0]).toMatchObject({
+        select: {
+          routes: {
+            select: {
+              operatingDays: {
+                where: {
+                  date: {
+                    in: [new Date("2026-10-03"), new Date("2026-10-04")],
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+    });
+
+    it("prefers a route that runs on both days, then tries each day", async () => {
+      atHalfPastMidnight();
+      mockedSchedule.mockResolvedValue([]);
+      const { call } = stopCaller({
+        ...twoRouteStop,
+        routes: [
+          route("4", "104", []),
+          route("1", "101"),
+          route("n1", "717", operating(1)),
+          route("9", "137", operating(1, 0)),
+        ],
+      });
+
+      await call({ externalId: "10211" });
+
+      expect(askedRoutes()).toEqual(["137", "717", "101"]);
     });
   });
 
@@ -278,8 +392,6 @@ describe("stops.getFromTimetable", () => {
  * one per route.
  */
 describe("stops.nextArrivals", () => {
-  afterEach(() => clearNextArrivalsCache());
-
   interface ArrivalStop {
     id: string;
     externalId: string;
@@ -298,8 +410,8 @@ describe("stops.nextArrivals", () => {
     name: "Onze de Setembre",
     deletedAt: null,
     routes: [
-      { code: "2", externalId: "130", operatingDays: [{ date: new Date() }] },
-      { code: "6", externalId: "134", operatingDays: [{ date: new Date() }] },
+      { code: "2", externalId: "130", operatingDays: operating(0) },
+      { code: "6", externalId: "134", operatingDays: operating(0) },
     ],
   };
 
@@ -411,7 +523,7 @@ describe("stops.nextArrivals", () => {
       ...stop,
       routes: [
         { code: "10", externalId: "138", operatingDays: [] },
-        { code: "2", externalId: "130", operatingDays: [{ date: new Date() }] },
+        { code: "2", externalId: "130", operatingDays: operating(0) },
       ],
     });
 
@@ -422,7 +534,9 @@ describe("stops.nextArrivals", () => {
     // would report no buses although line 2 is running past it.
     // `"low"` is part of the contract, not incidental: this fetch must yield to
     // a drawer someone actually tapped.
-    expect(mockedSchedule).toHaveBeenCalledWith("10219", "130", "low");
+    expect(mockedSchedule).toHaveBeenCalledWith("10219", "130", {
+      priority: "low",
+    });
   });
 
   it("never probes a soft-deleted route", async () => {
@@ -474,6 +588,17 @@ describe("stops.nextArrivals", () => {
     await expect(call({ externalId: "nope" })).rejects.toMatchObject({
       code: "NOT_FOUND",
     });
+  });
+
+  it("reads the same board as the drawer", async () => {
+    mockedSchedule.mockResolvedValue([line("2", "130", [300])]);
+    const db = { stop: { findUnique: vi.fn().mockResolvedValue(stop) } };
+    const { stops } = createCaller({ db, headers: new Headers() } as never);
+
+    await stops.nextArrivals({ externalId: "10219" });
+    await stops.get({ externalId: "10219" });
+
+    expect(mockedSchedule).toHaveBeenCalledTimes(1);
   });
 
   it("shares one upstream request between callers asking about the same stop", async () => {

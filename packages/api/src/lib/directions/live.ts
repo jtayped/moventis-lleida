@@ -401,29 +401,21 @@ export function journeyShapes(
 }
 
 /**
- * The stops whose boards a set of shapes needs, each with a line that serves
- * it: every boarding stop first, since without one the bus cannot be told
- * apart, then every alighting stop.
+ * The stops whose boards a set of shapes needs: every boarding stop first,
+ * since without one the bus cannot be told apart, then every alighting stop.
  */
 export function boardsNeeded(
   network: Network,
   shapes: RaptorJourney[],
-): { stop: number; routeId: string }[] {
-  const boarding = new Map<number, string>();
-  const alighting = new Map<number, string>();
+): number[] {
+  const boarding = new Set<number>();
+  const alighting = new Set<number>();
   for (const shape of shapes)
     for (const leg of shape.legs) {
       if (leg.kind !== "ride") continue;
       const p = network.patterns[leg.pattern]!;
-      const routeId = p.trips[leg.trip]!.routeId;
-      const board = p.stops[leg.boardPosition]!;
-      const alight = p.stops[leg.alightPosition]!;
-      if (!boarding.has(board)) boarding.set(board, routeId);
-      if (!alighting.has(alight)) alighting.set(alight, routeId);
+      boarding.add(p.stops[leg.boardPosition]!);
+      alighting.add(p.stops[leg.alightPosition]!);
     }
-  for (const stop of boarding.keys()) alighting.delete(stop);
-  return [...boarding, ...alighting].map(([stop, routeId]) => ({
-    stop,
-    routeId,
-  }));
+  return [...new Set([...boarding, ...alighting])];
 }
