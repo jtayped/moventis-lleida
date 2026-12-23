@@ -14,6 +14,17 @@ import { MAX_PREDICTED_LINES } from "@/lib/live-buses";
  */
 export type BusLineStatus = "loading" | "done" | "error" | "skipped";
 
+/** Outside the hook so its identity never changes, which is what lets React
+ *  Query return the same array until one of the queries does. */
+const combineLines = (
+  queries: {
+    data: BusPosition[] | undefined;
+    isError: boolean;
+    isLoading: boolean;
+  }[],
+) =>
+  queries.map(({ data, isError, isLoading }) => ({ data, isError, isLoading }));
+
 /** Aggregated live-bus state for every selected line. */
 export interface LineBuses {
   /** All located buses across the predicted lines, each carrying its `lineCode`. */
@@ -51,17 +62,19 @@ export function useLineBuses(
     [enabled, selectedRoutes],
   );
 
-  const queries = api.useQueries((t) =>
-    linesToQuery.map((code) =>
-      t.buses.byLine(
-        { routeCode: code },
-        {
-          refetchInterval: 25_000,
-          refetchOnWindowFocus: true,
-          staleTime: 20_000,
-        },
+  const queries = api.useQueries(
+    (t) =>
+      linesToQuery.map((code) =>
+        t.buses.byLine(
+          { routeCode: code },
+          {
+            refetchInterval: 25_000,
+            refetchOnWindowFocus: true,
+            staleTime: 20_000,
+          },
+        ),
       ),
-    ),
+    { combine: combineLines },
   );
 
   return useMemo(() => {
@@ -82,6 +95,5 @@ export function useLineBuses(
     });
 
     return { positions, statusByLine };
-    // queries identities change each render; linesToQuery + the query states drive it.
   }, [linesToQuery, skippedLines, queries]);
 }

@@ -14,9 +14,7 @@ export type StopDetailsVariant = "sheet" | "panel";
 
 /**
  * The frame every branch of the stop details shares — loading, error and the
- * timetable itself — so a failed stop is laid out like a loaded one. It used to
- * be copied into two of the three, and the third (the error state) went
- * full-bleed on desktop while its siblings centred.
+ * timetable itself — so a failed stop is laid out like a loaded one.
  */
 export const StopDetailsShell = ({
   variant,
@@ -29,7 +27,7 @@ export const StopDetailsShell = ({
       // The sheet's own drag handle sits directly above this, and between `md`
       // and the column's `lg` the sheet is wider than a timetable wants to be,
       // so it centres on a readable measure instead of spanning the window.
-      variant === "sheet" && "mt-4 md:mx-auto md:w-lg",
+      variant === "sheet" && "mt-1 w-full md:mx-auto md:w-lg",
       className,
     )}
     {...props}

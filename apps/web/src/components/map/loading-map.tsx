@@ -115,7 +115,7 @@ const LoadingMap = ({ view, children }: LoadingMapProps) => {
         href="https://www.openstreetmap.org/copyright"
         target="_blank"
         rel="noopener noreferrer"
-        className="text-foreground/70 absolute right-1 bottom-[var(--nav-height)] text-[10px] leading-4 normal-case"
+        className="text-foreground/70 absolute right-1 bottom-(--map-bottom) text-[10px] leading-4 normal-case"
       >
         © OpenStreetMap
       </a>

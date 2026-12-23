@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
-import { formatRelativeTime } from "@/lib/time";
+import { useSyncExternalStore } from "react";
+import { currentSecond, subscribeToSeconds } from "@/lib/second-clock";
+import { formatCountdown } from "@/lib/time";
 import { useLang } from "@/i18n/lang-context";
-import { mapCopy } from "@/i18n/copy/map";
 
 /**
  * A component that displays a live countdown for an arriving bus.
@@ -15,35 +15,15 @@ const CountdownTimer = ({
   compact?: boolean;
 }) => {
   const lang = useLang();
-  const [secondsRemaining, setSecondsRemaining] = useState(
-    Math.round((targetDate.getTime() - Date.now()) / 1000),
-  );
-
-  useEffect(() => {
-    setSecondsRemaining(Math.round((targetDate.getTime() - Date.now()) / 1000));
-  }, [targetDate]);
-
-  useEffect(() => {
-    if (secondsRemaining <= 0) return;
-    const interval = setInterval(() => {
-      setSecondsRemaining((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [secondsRemaining <= 0]);
-
-  if (secondsRemaining < 30) return <>{mapCopy[lang].time.countdownNow}</>;
-  if (secondsRemaining < 60 * 10) {
-    const m = Math.floor(secondsRemaining / 60);
-    const s = secondsRemaining % 60;
-    return <>{`${m}:${s.toString().padStart(2, "0")}`}</>;
-  }
-  return <>{formatRelativeTime(secondsRemaining, lang, { compact })}</>;
+  // The text itself is the snapshot, so a bus an hour away renders once a
+  // minute and not once a second.
+  const text = () =>
+    formatCountdown(
+      Math.round(targetDate.getTime() / 1000) - currentSecond(),
+      lang,
+      { compact },
+    );
+  return <>{useSyncExternalStore(subscribeToSeconds, text, text)}</>;
 };
 
 export default CountdownTimer;

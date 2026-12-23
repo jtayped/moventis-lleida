@@ -109,6 +109,15 @@ const ca = {
       "deduïm el tram de les hores d'arribada; moventis no en publica la posició.",
     approximate: (n: number) =>
       n === 1 ? "1 amb el tram aproximat" : `${n} amb el tram aproximat`,
+    /** The same states in the few words that fit half a phone's width. */
+    short: {
+      loading: "situant els busos…",
+      skipped: "busos sense situar",
+      error: "no podem situar els busos",
+      none: "cap bus al mapa",
+      count: (n: number) =>
+        n === 1 ? "1 bus estimat al mapa" : `${n} busos estimats al mapa`,
+    },
   },
 };
 
@@ -224,6 +233,16 @@ const es: StopDetailsCopy = {
       "deducimos el tramo a partir de las horas de llegada; moventis no publica su posición.",
     approximate: (n: number) =>
       n === 1 ? "1 con el tramo aproximado" : `${n} con el tramo aproximado`,
+    short: {
+      loading: "situando los buses…",
+      skipped: "buses sin situar",
+      error: "no podemos situar los buses",
+      none: "ningún bus en el mapa",
+      count: (n: number) =>
+        n === 1
+          ? "1 bus estimado en el mapa"
+          : `${n} buses estimados en el mapa`,
+    },
   },
 };
 

@@ -10,17 +10,13 @@ export type StopOpenSource = "pin" | "navigation" | "url" | "search";
 /** Where directions were opened from: the map's button, or a stop's "com arribar-hi". */
 export type DirectionsSource = "button" | "stop";
 
-/** The three destinations the bottom navigation switches between. */
+/** The surfaces that open over the map. */
 export type NavPanel = "search" | "settings";
 
 /**
- * Which door a destination was opened by.
- *
- * Every one of them now has two: the bottom nav's tab, which exists only below
- * `lg`, and the desktop column's own button or gear. So this doubles as the
- * phone/desktop split without collecting anything about the device. `typing` is
- * the search field, which is the same control as the `Cerca` tab and so has to
- * report itself separately or it would look like the tab.
+ * Which control something was opened by: `nav` is the phone's page links,
+ * `tools` is the desktop bar and the settings gear, and `typing` is the search
+ * field.
  */
 export type NavSource = "nav" | "tools" | "typing";
 
@@ -46,19 +42,11 @@ export interface AnalyticsEvents {
   "preferides visibility toggled": { visible: boolean };
   "search used": undefined;
   "location requested": { result: "active" | "error" | "unsupported" };
-  /**
-   * One event for the navigation destinations that open over the map,
-   * replacing the old `lines panel opened`. Settings had no event at all before, so the question
-   * "does anyone open it?" was unanswerable; folding the three together also
-   * makes them comparable, which is the only way to tell whether a tab earned
-   * its third of the bar.
-   */
+  /** One event for every surface that opens over the map, so they compare. */
   "nav panel opened": { panel: NavPanel; source: NavSource };
   /**
-   * The doors that leave the map for a page. Kept apart from `nav panel
-   * opened` because they open no panel, but sent from the same two places, so
-   * the bar's four tabs can still be compared. `tarifes` and `informacio` are
-   * only in the desktop bar, so they only ever come from `tools`.
+   * The doors that leave the map for a page. `tarifes` and `informacio` are only
+   * in the desktop bar, so they only ever come from `tools`.
    */
   "content page opened": {
     page: "linies" | "parades" | "tarifes" | "informacio";

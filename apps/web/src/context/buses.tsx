@@ -4,17 +4,16 @@ import { Drawer, DrawerContent } from "@/components/ui/drawer";
 import { api } from "@/trpc/react";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useDrawerDismissDrag } from "@/hooks/use-drawer-dismiss-drag";
-import { useLineBuses, type BusLineStatus } from "@/hooks/use-line-buses";
+import { useLineBuses, type LineBuses } from "@/hooks/use-line-buses";
 import { usePreferides } from "@/hooks/use-preferides";
 import { useSettings } from "@/hooks/use-settings";
 import { useIsDesktop } from "@/hooks/use-is-desktop";
 import { useUrlSelection } from "@/hooks/use-url-selection";
 import { track, type StopOpenSource } from "@/lib/analytics";
 import { keepPreviousData } from "@tanstack/react-query";
-import type { BusPosition, Lines, Line } from "@moventis/shared";
+import type { Lines, Line } from "@moventis/shared";
 import type { Stop } from "@moventis/db";
 import type { StopWithLines } from "@moventis/api";
-import { useNavHeight } from "@/hooks/use-nav-height";
 import React, {
   createContext,
   useCallback,
@@ -26,25 +25,49 @@ import React, {
 } from "react";
 
 /**
- * How much of the sheet the peek snap shows: enough for the drag handle, the
- * line badges and the stop name — enough to know which stop is held while the
- * map is what you are looking at.
+ * How much of the sheet the peek snap shows: the pinned header at its tallest,
+ * which is a two-line stop name over a strip of stacked badges and times. Keep
+ * the two in step.
  *
- * vaul measures a pixel snap from the bottom of the *viewport*, and the bottom
- * navigation covers the bottom of the viewport. So the bar's height is added to
- * this at runtime, or the peek loses exactly the stop name.
- *
- * It has to be added as a number: vaul does `parseInt(snapPoint, 10)`, so a
- * `calc()` string becomes `NaN` and the sheet lands nowhere. `useNavHeight`
- * reads the resolved pixel value of `--nav-height` for that reason — which also
- * keeps this correct if `viewportFit: "cover"` is ever added to the viewport
- * metadata and `env(safe-area-inset-bottom)` stops being zero.
+ * A pixel number and not a `calc()`: vaul does `parseInt(snapPoint, 10)`, so a
+ * `calc()` string becomes `NaN` and the sheet lands nowhere.
  */
-export const PEEK_CONTENT_PX = 148;
+export const PEEK_CONTENT_PX = 116;
+const PEEK_SNAP = `${PEEK_CONTENT_PX}px`;
 const MID_SNAP = 0.65;
 const FULL_SNAP = 0.94;
+const SNAP_POINTS: (string | number)[] = [PEEK_SNAP, MID_SNAP, FULL_SNAP];
 const SNAP_NAMES = ["peek", "mid", "full"] as const;
 const DEFAULT_SNAP: number = MID_SNAP;
+
+const snapName = (snap: string | number | null) =>
+  snap === null ? undefined : SNAP_NAMES[SNAP_POINTS.indexOf(snap)];
+
+/** Stand-ins for data that has not arrived. A `= []` default is a new array on
+ *  every render, which would re-run everything derived from it. */
+const NO_ROUTES: Line[] = [];
+const NO_LINES: Lines[] = [];
+const NO_STOPS: StopWithLines[] = [];
+const NO_SAVED_STOPS: Stop[] = [];
+
+/**
+ * What the map needs from the per-line stop queries. Outside the component so
+ * its identity never changes: React Query then keeps handing back the same
+ * object until a query does, where a bare `useQueries` returns a new array on
+ * every render.
+ */
+const combineRouteStops = (
+  queries: {
+    data: StopWithLines[] | undefined;
+    isLoading: boolean;
+    isError: boolean;
+    refetch: () => Promise<unknown>;
+  }[],
+) => ({
+  lists: queries.map((q) => q.data),
+  isLoading: queries.some((q) => q.isLoading),
+  failed: queries.filter((q) => q.isError).map((q) => q.refetch),
+});
 
 interface BusFinderValue {
   routes: Line[];
@@ -74,9 +97,8 @@ interface BusFinderValue {
   /**
    * Arms the stop drawer's close, and closes it. The drawer spends its life
    * `dismissible={false}` so no stray drag can discard the stop, which means
-   * every deliberate close has to come through here: the header's X (on
-   * *pointer down*, so the flag is committed before `DrawerClose`'s click
-   * arrives or vaul refuses it), Escape, and the swipe down from the peek.
+   * every deliberate close has to come through here: the header's X, Escape,
+   * and the swipe down from the peek.
    * See the comment in `BusFinderProvider`.
    */
   requestCloseStop: () => void;
@@ -87,8 +109,8 @@ interface BusFinderValue {
    * `StopDetails`.
    */
   stepDrawerSnap: (delta: number) => void;
-  searchQuery: string;
-  setSearchQuery: (query: string) => void;
+  /** Drops the stop sheet to its smallest height, to show what is behind it. */
+  peekDrawer: () => void;
   /**
    * The query `stops` actually reflects. The field needs it to tell "no matches"
    * apart from "the debounce hasn't fired yet" — on the raw query, the first
@@ -98,18 +120,11 @@ interface BusFinderValue {
   /** `externalId` of the stop whose drawer is open, if any. */
   selectedStopId: string | null;
   /**
-   * Inferred live bus positions across all selected lines (each tagged with its
-   * `lineCode`). Populated whenever ≥1 line is selected; independent of any open
-   * stop or drawer.
-   */
-  busPositions: BusPosition[];
-  /** Per-line fetch status of the live bus prediction, for loading/empty/error UI. */
-  lineBusStatus: Record<string, BusLineStatus>;
-  /**
    * Whether live bus prediction is turned on — the device's own opt-in from the
    * settings panel (`useSettings`), off by default since it's still
    * experimental. Consumers must gate any live-bus UI on this directly rather
-   * than inferring it from `lineBusStatus` being empty, which reads as "error".
+   * than inferring it from an empty `useLiveBuses().statusByLine`, which reads
+   * as "error".
    */
   isBusLocationEnabled: boolean;
 
@@ -152,6 +167,29 @@ interface BusFinderValue {
 
 const BusFinderContext = createContext<BusFinderValue | undefined>(undefined);
 
+/**
+ * The search field's text as typed. Apart from the rest because it changes on
+ * every keystroke, and only the field and one hint read it: in the main context
+ * each letter would render the map, its pins and the open timetable.
+ */
+const SearchQueryContext = createContext<
+  readonly [string, (query: string) => void]
+>(["", () => undefined]);
+
+export const useSearchQuery = () => useContext(SearchQueryContext);
+
+/**
+ * The located buses of every selected line and each line's fetch status. Apart
+ * from the rest because every predicted line answers on its own, all of them
+ * every 25 s: in the main context each answer would render the whole map shell.
+ */
+const LiveBusesContext = createContext<LineBuses>({
+  positions: [],
+  statusByLine: {},
+});
+
+export const useLiveBuses = () => useContext(LiveBusesContext);
+
 export const BusFinderProvider = ({
   children,
   initialLines = [],
@@ -168,25 +206,33 @@ export const BusFinderProvider = ({
     initialStopId,
   );
   const [searchQuery, setSearchQuery] = useState("");
+  const search = useMemo(
+    () => [searchQuery, setSearchQuery] as const,
+    [searchQuery],
+  );
 
   useUrlSelection(selectedRoutes, selectedStopId);
 
   const debouncedQuery = useDebounce(searchQuery);
 
-  const { data: routes = [] } = api.routes.getAll.useQuery(undefined, {
+  const { data: routes = NO_ROUTES } = api.routes.getAll.useQuery(undefined, {
     staleTime: 24 * 60 * 60 * 1000, // treat as fresh for 24h; seeded by SSR prefetch
   });
 
-  const { data: activeRouteCodes = [] } = api.routes.getTodayActive.useQuery(
-    undefined,
-    {
+  const { data: activeRouteCodes = NO_LINES } =
+    api.routes.getTodayActive.useQuery(undefined, {
       staleTime: 60 * 60 * 1000, // treat as fresh for 1 hour
-    },
-  );
+    });
 
   // One query per selected route so React Query caches each line independently.
-  const routeQueries = api.useQueries((t) =>
-    selectedRoutes.map((code) => t.stops.getByRoute({ routeCode: code })),
+  const {
+    lists: routeStopLists,
+    isLoading: areRouteStopsLoading,
+    failed: failedRouteStops,
+  } = api.useQueries(
+    (t) =>
+      selectedRoutes.map((code) => t.stops.getByRoute({ routeCode: code })),
+    { combine: combineRouteStops },
   );
 
   // Search-only query: only runs when there are no selected routes but the user
@@ -206,18 +252,18 @@ export const BusFinderProvider = ({
   // Stops of all selected routes, deduplicated (lines share stops).
   const routeStops = useMemo(() => {
     const map = new Map<string, StopWithLines>();
-    for (const q of routeQueries) {
-      for (const stop of q.data ?? []) {
+    for (const list of routeStopLists) {
+      for (const stop of list ?? []) {
         map.set(stop.id, stop);
       }
     }
     return [...map.values()];
-  }, [routeQueries]);
+  }, [routeStopLists]);
 
   // Apply client-side name filter when routes are selected and a query is typed.
   const stops = useMemo(() => {
     if (selectedRoutes.length === 0) {
-      return searchStops ?? [];
+      return searchStops ?? NO_STOPS;
     }
     if (!debouncedQuery.trim()) {
       return routeStops;
@@ -227,19 +273,16 @@ export const BusFinderProvider = ({
   }, [selectedRoutes.length, searchStops, routeStops, debouncedQuery]);
 
   const isLoadingStops =
-    routeQueries.some((q) => q.isLoading) ||
-    (selectedRoutes.length === 0 && isSearchLoading);
+    areRouteStopsLoading || (selectedRoutes.length === 0 && isSearchLoading);
 
   // Every one of these queries falls back to `[]`, so a failure draws an empty
   // map or an empty search instead of saying anything went wrong.
-  const stopsError = routeQueries.some((q) => q.isError) || isSearchError;
+  const stopsError = failedRouteStops.length > 0 || isSearchError;
 
-  const retryStops = () => {
-    for (const q of routeQueries) {
-      if (q.isError) void q.refetch();
-    }
+  const retryStops = useCallback(() => {
+    for (const refetch of failedRouteStops) void refetch();
     if (isSearchError) void refetchSearch();
-  };
+  }, [failedRouteStops, isSearchError, refetchSearch]);
 
   const {
     ids: preferidesIds,
@@ -266,14 +309,15 @@ export const BusFinderProvider = ({
   // Every save changes the id set, and so the query key. Holding the previous
   // result keeps the other saved pins on the map while the new set resolves,
   // instead of blanking the whole layer to add one stop to it.
-  const { data: savedStops = [] } = api.stops.getByExternalIds.useQuery(
-    { externalIds: preferidesIds },
-    {
-      enabled: preferidesIds.length > 0,
-      staleTime: 60 * 60 * 1000,
-      placeholderData: keepPreviousData,
-    },
-  );
+  const { data: savedStops = NO_SAVED_STOPS } =
+    api.stops.getByExternalIds.useQuery(
+      { externalIds: preferidesIds },
+      {
+        enabled: preferidesIds.length > 0,
+        staleTime: 60 * 60 * 1000,
+        placeholderData: keepPreviousData,
+      },
+    );
 
   // Kept out of `isLoadingStops` on purpose. That flag drives the search field's
   // spinner, which is about the query the user just typed; a background resolve
@@ -286,7 +330,7 @@ export const BusFinderProvider = ({
   // until a reload. Declining has to clear them in the same tick it clears the
   // device.
   const preferidesStops = useMemo(() => {
-    if (!showPreferides || preferidesIds.length === 0) return [];
+    if (!showPreferides || preferidesIds.length === 0) return NO_SAVED_STOPS;
     const saved = new Set(preferidesIds);
     const onMap = new Set(stops.map((s) => s.externalId));
     return savedStops.filter(
@@ -294,28 +338,35 @@ export const BusFinderProvider = ({
     );
   }, [showPreferides, preferidesIds, savedStops, stops]);
 
-  function toggleRoute(routeCode: Lines) {
-    track("line toggled", {
-      code: routeCode,
-      selected: !selectedRoutes.includes(routeCode),
-    });
-    setSelectedRoutes((currentRoutes) =>
-      currentRoutes.includes(routeCode)
-        ? currentRoutes.filter((id) => id !== routeCode)
-        : [...currentRoutes, routeCode],
-    );
-    setSelectedStopId(null);
-  }
+  const isRouteSelected = useCallback(
+    (routeCode: Lines) => selectedRoutes.includes(routeCode),
+    [selectedRoutes],
+  );
 
-  function isRouteSelected(routeCode: Lines): boolean {
-    return selectedRoutes.includes(routeCode);
-  }
+  const toggleRoute = useCallback(
+    (routeCode: Lines) => {
+      track("line toggled", {
+        code: routeCode,
+        selected: !isRouteSelected(routeCode),
+      });
+      setSelectedRoutes((currentRoutes) =>
+        currentRoutes.includes(routeCode)
+          ? currentRoutes.filter((id) => id !== routeCode)
+          : [...currentRoutes, routeCode],
+      );
+      setSelectedStopId(null);
+    },
+    [isRouteSelected],
+  );
 
   // Stable so the memoized map pins don't re-render on every provider update.
   const selectStop = useCallback(
     (externalId: string, source: StopOpenSource = "pin") => {
       track("stop opened", { source });
       setSelectedStopId(externalId);
+      // For the stop that is already open: its id does not change, so the
+      // effect that raises the sheet for a new one never runs.
+      setSnap(DEFAULT_SNAP);
     },
     [],
   );
@@ -327,12 +378,8 @@ export const BusFinderProvider = ({
    * snap from throwing the stop away — it makes vaul ignore a downward drag at
    * the first snap outright, which also sidesteps a vaul bug where the same
    * gesture with `dismissible` on indexes snap point −1 and strands the sheet
-   * wherever the finger left it. But the same flag makes vaul refuse every
-   * close that arrives through `onOpenChange`, `DrawerClose`'s included.
-   *
-   * So it is false while the sheet is in use and true for the close itself:
-   * the X sets this on *pointer down*, React commits that render, and the
-   * click that follows a moment later finds a drawer that will accept it.
+   * wherever the finger left it. So it is false while the sheet is in use and
+   * true for the close itself.
    */
   const [closing, setClosing] = useState(false);
   const requestCloseStop = useCallback(() => setClosing(true), []);
@@ -379,29 +426,25 @@ export const BusFinderProvider = ({
   // Live bus prediction runs for every selected line, independent of any open
   // stop. Lifted here so both the map markers and the stop drawer read one source
   // (aggregated positions + per-line status).
-  const { positions: busPositions, statusByLine: lineBusStatus } = useLineBuses(
-    selectedRoutes,
-    isBusLocationEnabled,
-  );
+  const liveBuses = useLineBuses(selectedRoutes, isBusLocationEnabled);
 
   const isDesktop = useIsDesktop();
 
   const [snap, setSnap] = useState<number | string | null>(DEFAULT_SNAP);
 
-  // `0` until the layout effect in `useNavHeight` runs, which is before paint
-  // and long before the drawer can be opened — and from `lg` it stays `0`,
-  // where there is no bar and the timetable is a panel rather than a sheet.
-  const navHeight = useNavHeight();
-  const snapPoints = useMemo<(string | number)[]>(
-    () => [`${PEEK_CONTENT_PX + navHeight}px`, MID_SNAP, FULL_SNAP],
-    [navHeight],
-  );
+  const isAtPeek = snap === PEEK_SNAP;
+  const sheetSnap =
+    !isDesktop && selectedStopId ? (snapName(snap) ?? null) : null;
+  const peekDrawer = useCallback(() => setSnap(PEEK_SNAP), []);
 
-  const isAtPeek = snap === snapPoints[0];
-
+  // Read through a ref so the function never changes: it is in the context, and
+  // depending on `snap` would render every consumer each time the sheet settles.
+  const snapRef = useRef(snap);
+  snapRef.current = snap;
   const stepDrawerSnap = useCallback(
     (delta: number) => {
-      const index = snap === null ? -1 : snapPoints.indexOf(snap);
+      const snap = snapRef.current;
+      const index = snap === null ? -1 : SNAP_POINTS.indexOf(snap);
       if (index === -1) return;
       const target = index + delta;
       // Pushing down at the floor is a dismissal, not a no-op — the same thing
@@ -410,9 +453,9 @@ export const BusFinderProvider = ({
         requestCloseStop();
         return;
       }
-      setSnap(snapPoints[Math.min(target, snapPoints.length - 1)] ?? snap);
+      setSnap(SNAP_POINTS[Math.min(target, SNAP_POINTS.length - 1)] ?? snap);
     },
-    [snap, snapPoints, requestCloseStop],
+    [requestCloseStop],
   );
 
   // The other half of the same gesture: a drag down on the sheet itself. vaul
@@ -424,35 +467,62 @@ export const BusFinderProvider = ({
     onDismiss: requestCloseStop,
   });
 
-  const value = {
-    routes,
-    stops,
-    selectedRoutes,
-    isLoadingStops,
-    stopsError,
-    retryStops,
-    toggleRoute,
-    isRouteSelected,
-    activeRouteCodes,
-    selectStop,
-    requestCloseStop,
-    stepDrawerSnap,
-    searchQuery,
-    setSearchQuery,
-    debouncedSearchQuery: debouncedQuery,
-    selectedStopId,
-    busPositions,
-    lineBusStatus,
-    isBusLocationEnabled,
-    preferidesStops,
-    preferidesCount: preferidesIds.length,
-    showPreferides,
-    togglePreferides: trackedTogglePreferides,
-    isPreferida,
-    togglePreferida: trackedTogglePreferida,
-    preferidesDisabled,
-    clearPreferides,
-  } satisfies BusFinderValue;
+  // Memoized, or every state change in this provider, the sheet settling at a new
+  // height among them, would render every consumer.
+  const value = useMemo<BusFinderValue>(
+    () => ({
+      routes,
+      stops,
+      selectedRoutes,
+      isLoadingStops,
+      stopsError,
+      retryStops,
+      toggleRoute,
+      isRouteSelected,
+      activeRouteCodes,
+      selectStop,
+      requestCloseStop,
+      stepDrawerSnap,
+      peekDrawer,
+      debouncedSearchQuery: debouncedQuery,
+      selectedStopId,
+      isBusLocationEnabled,
+      preferidesStops,
+      preferidesCount: preferidesIds.length,
+      showPreferides,
+      togglePreferides: trackedTogglePreferides,
+      isPreferida,
+      togglePreferida: trackedTogglePreferida,
+      preferidesDisabled,
+      clearPreferides,
+    }),
+    [
+      routes,
+      stops,
+      selectedRoutes,
+      isLoadingStops,
+      stopsError,
+      retryStops,
+      toggleRoute,
+      isRouteSelected,
+      activeRouteCodes,
+      selectStop,
+      requestCloseStop,
+      stepDrawerSnap,
+      peekDrawer,
+      debouncedQuery,
+      selectedStopId,
+      isBusLocationEnabled,
+      preferidesStops,
+      preferidesIds.length,
+      showPreferides,
+      trackedTogglePreferides,
+      isPreferida,
+      trackedTogglePreferida,
+      preferidesDisabled,
+      clearPreferides,
+    ],
+  );
 
   // Closing the drawer clears `selectedStopId` in the same tick the drawer
   // starts its exit animation, so rendering the contents from it slid an empty
@@ -471,75 +541,98 @@ export const BusFinderProvider = ({
     }
   }, [selectedStopId]);
 
-  // Escape only raises the flag; this is what turns it into a close. The X
-  // does not need it — its click lands first — but running it twice is a
-  // no-op, and this way nothing can set `closing` without the drawer shutting.
+  // `requestCloseStop` only raises the flag; this is what turns it into a close,
+  // so nothing can set `closing` without the drawer shutting.
   useEffect(() => {
     if (closing) setSelectedStopId(null);
   }, [closing]);
 
+  // Both go on the root as CSS state: the storage notice reads `--map-bottom`
+  // from outside the map, and the controls that hide behind the sheet do it with
+  // a `data-sheet` selector, so a snap renders nothing but the sheet itself.
+  useEffect(() => {
+    if (!sheetSnap) return;
+    const { dataset } = document.documentElement;
+    dataset.sheet = sheetSnap;
+    return () => {
+      delete dataset.sheet;
+    };
+  }, [sheetSnap]);
+
+  const isSheetOpen = sheetSnap !== null;
+  useEffect(() => {
+    if (!isSheetOpen) return;
+    const { style } = document.documentElement;
+    style.setProperty("--map-bottom", PEEK_SNAP);
+    return () => {
+      style.removeProperty("--map-bottom");
+    };
+  }, [isSheetOpen]);
+
   return (
     <BusFinderContext.Provider value={value}>
-      {children}
-      {/*
+      <LiveBusesContext.Provider value={liveBuses}>
+        <SearchQueryContext.Provider value={search}>
+          {children}
+        </SearchQueryContext.Provider>
+        {/*
         Mounted only where it is the right shape. From `lg` the timetable is a
         floating panel in the map's left column (`components/map/index.tsx`),
         and every piece of machinery below — the snap points, the two-state
         `dismissible` flag, the hold-through-exit ref — answers a question a
         sheet asks and a panel does not.
       */}
-      {!isDesktop && (
-        <Drawer
-          open={!!selectedStopId}
-          onOpenChange={(isOpen) => {
-            if (!isOpen) setSelectedStopId(null);
-          }}
-          dismissible={closing}
-          snapPoints={snapPoints}
-          activeSnapPoint={snap}
-          setActiveSnapPoint={(value) => {
-            setSnap(value);
-            const name =
-              value === null
-                ? undefined
-                : SNAP_NAMES[snapPoints.indexOf(value)];
-            if (name) track("drawer snapped", { snap: name });
-          }}
-          // Only the top snap dims the map; below it the sheet is a panel over a
-          // map you are still meant to read.
-          fadeFromIndex={snapPoints.length - 1}
-          // The peek snap is only worth having if the map behind it still works,
-          // which rules out the scrim, the focus trap and dismiss-on-outside.
-          modal={false}
-        >
-          <DrawerContent
-            {...dismissDrag}
-            overlay={false}
-            // Full height, and the top snap is what leaves the strip of map
-            // above it. vaul translates the sheet down from the top of the
-            // window, so a shorter element makes a pixel snap come up short by
-            // exactly the gap — a `94vh` sheet rendered the 148px peek as 96px.
-            //
-            // Same variant prefix as the base `max-h-[80vh]` on purpose: an
-            // unprefixed utility is a different group to tailwind-merge and would
-            // not override it.
-            className="h-full data-[vaul-drawer-direction=bottom]:mt-0 data-[vaul-drawer-direction=bottom]:max-h-full"
-            // A tap on the map is a tap on the map — panning it, or picking
-            // another pin, must not throw the open stop away.
-            onPointerDownOutside={(e) => e.preventDefault()}
-            onInteractOutside={(e) => e.preventDefault()}
-            // Radix raises this before it closes, which is one event too late to
-            // flip `dismissible` — so take the close over: refuse Radix's, and
-            // let the flag drive it on the next render.
-            onEscapeKeyDown={(e) => {
-              e.preventDefault();
-              requestCloseStop();
+        {!isDesktop && (
+          <Drawer
+            open={!!selectedStopId}
+            onOpenChange={(isOpen) => {
+              if (!isOpen) setSelectedStopId(null);
             }}
+            dismissible={closing}
+            snapPoints={SNAP_POINTS}
+            activeSnapPoint={snap}
+            setActiveSnapPoint={(value) => {
+              setSnap(value);
+              const name = snapName(value);
+              if (name) track("drawer snapped", { snap: name });
+            }}
+            // The sheet has no field of its own. Left on, vaul resizes it for the
+            // keyboard that the map's search field opens behind it.
+            repositionInputs={false}
+            // The peek snap is only worth having if the map behind it still works,
+            // which rules out the scrim, the focus trap and dismiss-on-outside.
+            modal={false}
           >
-            {drawerStopId && <StopDetails externalId={drawerStopId} />}
-          </DrawerContent>
-        </Drawer>
-      )}
+            <DrawerContent
+              {...dismissDrag}
+              overlay={false}
+              handleClassName="bg-muted-foreground/40 mt-2 h-1 w-9"
+              // Full height, and the top snap is what leaves the strip of map
+              // above it. vaul translates the sheet down from the top of the
+              // window, so a shorter element makes a pixel snap come up short by
+              // exactly the gap.
+              //
+              // Same variant prefix as the base `max-h-[80vh]` on purpose: an
+              // unprefixed utility is a different group to tailwind-merge and would
+              // not override it.
+              className="h-full data-[vaul-drawer-direction=bottom]:mt-0 data-[vaul-drawer-direction=bottom]:max-h-full"
+              // A tap on the map is a tap on the map — panning it, or picking
+              // another pin, must not throw the open stop away.
+              onPointerDownOutside={(e) => e.preventDefault()}
+              onInteractOutside={(e) => e.preventDefault()}
+              // Radix raises this before it closes, which is one event too late to
+              // flip `dismissible` — so take the close over: refuse Radix's, and
+              // let the flag drive it on the next render.
+              onEscapeKeyDown={(e) => {
+                e.preventDefault();
+                requestCloseStop();
+              }}
+            >
+              {drawerStopId && <StopDetails externalId={drawerStopId} />}
+            </DrawerContent>
+          </Drawer>
+        )}
+      </LiveBusesContext.Provider>
     </BusFinderContext.Provider>
   );
 };

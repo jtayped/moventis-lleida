@@ -33,6 +33,18 @@ export const formatRelativeTime = (
   }
 };
 
+/** Like `formatRelativeTime`, but by the second inside the last ten minutes. */
+export const formatCountdown = (
+  seconds: number,
+  lang: Lang,
+  options?: { compact?: boolean },
+): string => {
+  if (seconds < 30) return mapCopy[lang].time.countdownNow;
+  if (seconds >= 60 * 10) return formatRelativeTime(seconds, lang, options);
+  const s = (seconds % 60).toString().padStart(2, "0");
+  return `${Math.floor(seconds / 60)}:${s}`;
+};
+
 /**
  * Formats a Date object into an absolute time string (e.g., "03:38").
  */

@@ -7,27 +7,10 @@ import type { NavPanel, NavSource } from "@/lib/analytics";
 
 export type { NavPanel, NavSource };
 
-/**
- * The destinations that are *modal* when open: a scrim, a focus trap, and
- * `aria-hidden` on everything behind them.
- *
- * The bottom bar hides itself while one of these is up. It has to: it sits
- * above the non-modal stop drawer by design, and an interactive bar floating
- * over a modal scrim is both wrong to look at and unreachable to a screen
- * reader, which Radix has just hidden along with the rest of the page.
- */
-const MODAL_PANELS: readonly NavPanel[] = ["settings"];
-
 export interface NavPanelState {
-  /** The destination currently showing, or `null` for the bare map. */
-  panel: NavPanel | null;
   isOpen: (panel: NavPanel) => boolean;
-  /** Whether the bottom bar should be on screen right now. */
-  barVisible: boolean;
   open: (panel: NavPanel, source: NavSource) => void;
   close: () => void;
-  /** Open `panel`, or close it if it is already the open one. */
-  toggle: (panel: NavPanel, source: NavSource) => void;
   /**
    * Closes only the destinations that share the desktop column's content slot
    * with the stop timetable. Settings never competes for that slot — it is a
@@ -91,18 +74,6 @@ export function useNavPanel(): NavPanelState {
 
   const close = useCallback(() => commit(null), [commit]);
 
-  const toggle = useCallback(
-    (next: NavPanel, source: NavSource) => {
-      if (panelRef.current === next) {
-        commit(null);
-        return;
-      }
-      track("nav panel opened", { panel: next, source });
-      commit(next);
-    },
-    [commit],
-  );
-
   const dismissPanels = useCallback(() => {
     if (panelRef.current !== "settings") commit(null);
   }, [commit]);
@@ -110,12 +81,9 @@ export function useNavPanel(): NavPanelState {
   const isOpen = useCallback((next: NavPanel) => panel === next, [panel]);
 
   return {
-    panel,
     isOpen,
-    barVisible: panel === null || !MODAL_PANELS.includes(panel),
     open,
     close,
-    toggle,
     dismissPanels,
   };
 }

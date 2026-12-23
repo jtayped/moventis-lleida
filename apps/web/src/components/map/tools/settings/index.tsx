@@ -3,27 +3,21 @@
 import { Settings } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { useLang } from "@/i18n/lang-context";
 import { settingsCopy } from "@/i18n/copy/settings";
 
 interface SettingsButtonProps {
   onOpen: () => void;
-  className?: string;
 }
 
 /**
- * The gear beside the search field — the desktop door to the settings panel.
+ * The gear beside the search field, the one door to the settings panel.
  *
  * Only a button: the panel it opens is mounted once at the top of the map shell
- * (`SettingsSurface`), because below `lg` the same panel is reached from the
- * bottom nav instead and two containers would mean two `SettingsPanel`s writing
- * the same localStorage key.
- *
- * Hidden below `lg` by its caller, on the same breakpoint the nav appears at, so
- * settings always has exactly one door.
+ * (`SettingsSurface`), outside the tools card, which hides while a stop is open
+ * at full height.
  */
-export const SettingsButton = ({ onOpen, className }: SettingsButtonProps) => {
+export const SettingsButton = ({ onOpen }: SettingsButtonProps) => {
   const t = settingsCopy[useLang()];
   return (
     // `size="icon"` is `size-9`, and `InputGroup` — the search field next to it —
@@ -38,7 +32,7 @@ export const SettingsButton = ({ onOpen, className }: SettingsButtonProps) => {
       // Solid over the map tiles in both themes — see the long note in
       // `components/map/index.tsx` for why the `dark:` copies are required and
       // not redundant with the plain classes.
-      className={cn("bg-card dark:bg-card dark:hover:bg-accent", className)}
+      className="bg-card dark:bg-card dark:hover:bg-accent"
     >
       <Settings />
     </Button>

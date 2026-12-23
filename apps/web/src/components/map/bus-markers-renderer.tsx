@@ -5,11 +5,11 @@ import { AdvancedMarker } from "@vis.gl/react-google-maps";
 import { Bus } from "lucide-react";
 import type { BusPosition } from "@moventis/shared";
 import { cn } from "@/lib/utils";
+import { useLiveBuses } from "@/context/buses";
 import { useLang } from "@/i18n/lang-context";
 import { mapCopy, type MapCopy } from "@/i18n/copy/map";
 
 interface BusMarkersRendererProps {
-  positions: BusPosition[];
   /** Hex colour per line code; each bus is coloured by its own `lineCode`. */
   colorByLine: Map<string, string>;
 }
@@ -40,7 +40,8 @@ function titleFor(pos: BusPosition, t: MapCopy["busMarker"]): string {
  * own line's colour. Markers carry a Catalan label.
  */
 const BusMarkersRenderer = React.memo(
-  ({ positions, colorByLine }: BusMarkersRendererProps) => {
+  ({ colorByLine }: BusMarkersRendererProps) => {
+    const { positions } = useLiveBuses();
     const t = mapCopy[useLang()].busMarker;
     return (
       <>
