@@ -1,9 +1,8 @@
 import { z } from "zod";
 
 /**
- * Schemas for the Moventis responses the scraper reads. `docs/moventis-api.md`
- * is the field reference; the recorded responses in `src/__fixtures__/` are
- * what these are tested against.
+ * Schemas for the Moventis responses the scraper reads, tested against the
+ * recorded responses in `src/__fixtures__/`.
  *
  * Objects are not strict: Moventis adds keys without notice, and an unknown key
  * is no reason to fail a sync. Only the fields the scraper reads are required.

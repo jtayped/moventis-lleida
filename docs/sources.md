@@ -13,7 +13,7 @@ The external sources this project uses or could use, what each is for here, and 
 
 ## Moventis JSON endpoints
 
-`https://www.moventis.es`, the site of the Moventis bus group, which lists Lleida's urban network under its operator Autobusos de Lleida. Everything the app shows comes from here. The scraper reads the line feed, `GetTrayectos`, `GetKMLs` and `GetParadas`, and `packages/api` reads `GetTiemposParada` on demand. `docs/moventis-api.md` documents every endpoint.
+`https://www.moventis.es`, the site of the Moventis bus group, which lists Lleida's urban network under its operator Autobusos de Lleida. Everything the app shows comes from here. The scraper reads the line feed, `GetTrayectos`, `GetKMLs` and `GetParadas`, and `packages/api` reads `GetTiemposParada` on demand. `AGENTS.md` lists the endpoints.
 
 These are the official site's own undocumented endpoints. Moventis does not publish them for third parties and we found no licence covering them. Its developer page, `/es/herramientas-para-desarrolladores`, offers a GTFS export refreshed weekly, on request through a form at `/es/como-conseguir-los-datos-gtfs-de-moventis`, and says the same data has reached Google Maps through Google Transit since 2017. The legal notice at `/es/aviso-legal` asks users not to damage its systems and not to use its content for advertising or to collect personal data. Keep the request rate low.
 
