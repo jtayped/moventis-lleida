@@ -18,9 +18,9 @@ export type DriftLookup = (time: ScheduledTime) => ArrivalDrift | undefined;
 
 interface StopEntry {
   state: DriftState;
-  /** The `dataUpdatedAt` this entry was last advanced with. */
-  lastUpdatedAt: number;
-  lookup: Map<ScheduledTime, ArrivalDrift>;
+  /** The `fetchedAt` of the board this entry was last advanced with. */
+  fetchedAt: number;
+  drifts: ReturnType<typeof advanceDriftState>["drifts"];
 }
 
 /**
@@ -39,37 +39,44 @@ const STOP_TTL_MS = 2 * 60 * 60 * 1000;
 
 function pruneStops(now: number) {
   for (const [id, entry] of store) {
-    if (now - entry.lastUpdatedAt > STOP_TTL_MS) store.delete(id);
+    if (now - entry.fetchedAt > STOP_TTL_MS) store.delete(id);
   }
 }
 
 /**
- * Fold one refresh into a stop's tracks and index the result by the very
+ * Fold one stop board into a stop's tracks and index the result by the very
  * `ScheduledTime` objects the drawer renders.
  *
- * Idempotent on `dataUpdatedAt`: called again with the same fetch it returns
- * the lookup it already built rather than advancing the tracks a second time.
- * That guard is what makes it safe to call from a `useMemo` — React invokes
- * the factory twice under StrictMode, and a double advance would count one
- * refresh as two and halve every drift's apparent step.
+ * The tracks advance once per board, identified by `fetchedAt`: the same board
+ * read again, whether React re-ran the memo or the server served it twice, gets
+ * the drifts already computed, indexed by whatever objects it arrived as.
  */
-function advance(
+export function foldBoard(
   stopExternalId: string,
   schedules: Schedules,
-  dataUpdatedAt: number,
+  fetchedAt: number,
 ): Map<ScheduledTime, ArrivalDrift> {
   const existing = store.get(stopExternalId);
-  if (existing?.lastUpdatedAt === dataUpdatedAt) return existing.lookup;
+  let drifts = existing?.drifts ?? {};
+  // A board older than the tracks has no drifts to show and must not move them.
+  if (existing && existing.fetchedAt > fetchedAt) drifts = {};
+  else if (existing?.fetchedAt !== fetchedAt) {
+    pruneStops(Date.now());
 
-  pruneStops(Date.now());
-
-  // Individual tracks need no expiry of their own: a bus whose last prediction
-  // is long past is simply not within tolerance of anything in the new list, so
-  // the alignment drops it on the next refresh.
-  const { state, drifts } = advanceDriftState(
-    existing?.state ?? {},
-    toDriftSamples(schedules),
-  );
+    // Individual tracks need no expiry of their own: a bus whose last prediction
+    // is long past is simply not within tolerance of anything in the new list, so
+    // the alignment drops it on the next refresh.
+    const advanced = advanceDriftState(
+      existing?.state ?? {},
+      toDriftSamples(schedules),
+    );
+    drifts = advanced.drifts;
+    store.set(stopExternalId, {
+      state: advanced.state,
+      fetchedAt,
+      drifts,
+    });
+  }
 
   // By object identity, not by timestamp: the drawer filters and splits these
   // lists but keeps the same time objects, and two buses can be due in the same
@@ -91,7 +98,6 @@ function advance(
     }
   }
 
-  store.set(stopExternalId, { state, lastUpdatedAt: dataUpdatedAt, lookup });
   return lookup;
 }
 
@@ -106,17 +112,17 @@ function advance(
 export function useArrivalDrift({
   stopExternalId,
   schedules,
-  dataUpdatedAt,
+  fetchedAt,
   enabled,
 }: {
   stopExternalId: string;
   schedules: Schedules | undefined;
-  dataUpdatedAt: number;
+  fetchedAt: number | undefined;
   enabled: boolean;
 }): DriftLookup {
   // Writes to the module store from a memo, which is only defensible because
-  // `advance` is idempotent on `dataUpdatedAt` (see its doc comment): a repeat
-  // invocation with the same fetch returns the same lookup and changes nothing.
+  // `foldBoard` is idempotent on `fetchedAt` (see its doc comment): a repeat
+  // invocation with the same board returns the same lookup and changes nothing.
   const lookup = useMemo(() => {
     if (!enabled) {
       // Off: no lookup, no advance, and the stop's tracks are dropped. The
@@ -126,9 +132,9 @@ export function useArrivalDrift({
       store.delete(stopExternalId);
       return null;
     }
-    if (!schedules || !dataUpdatedAt) return null;
-    return advance(stopExternalId, schedules, dataUpdatedAt);
-  }, [stopExternalId, schedules, dataUpdatedAt, enabled]);
+    if (!schedules || !fetchedAt) return null;
+    return foldBoard(stopExternalId, schedules, fetchedAt);
+  }, [stopExternalId, schedules, fetchedAt, enabled]);
 
   return useCallback((time: ScheduledTime) => lookup?.get(time), [lookup]);
 }

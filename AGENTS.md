@@ -115,8 +115,9 @@ Defined in `packages/api`, consumed by both RSC (via `apps/web/src/trpc/server.t
 - `stops.getMany` — filters stops by route codes and/or search query
 - `stops.getByRoute` — every stop on one line
 - Both of the two above return `StopWithLines` (a `Stop` plus `lineCodes: string[]`), not a bare `Stop`, so a search result can draw its line chips without a second query. Codes only — the colour is already on the client from the weekly-cached `routes.getAll`. The `deletedAt: null` filter has to be written into that `include` by hand: the soft-delete extension in `packages/db` reaches `findMany`, never an included relation.
-- `stops.get` — fetches a single stop + live schedules from Moventis API, keyed by `Stop.externalId` (not the internal cuid) because that id is public in the URL. It also returns `failedRoutes: string[]`, the `code` of every route whose live fetch was unavailable, so a partial outage reads as a short timetable rather than a complete one; when every route fails it throws `INTERNAL_SERVER_ERROR` instead, and `buses.byLine` does the same when every probe fails — an outage must not reach the UI as "no buses are running".
-- `stops.getByExternalIds` — bare stops for the saved-stops list. Database-only and includes soft-deleted stops, unlike every other stop query. `stops.get` would fire one live Moventis request per route on the stop, so resolving N saved ids through it would push ~3N calls through the 5 req/s throttle before the map could draw anything.
+- `stops.get` — fetches a single stop + live schedules from Moventis API, keyed by `Stop.externalId` (not the internal cuid) because that id is public in the URL. When Moventis does not answer it throws `INTERNAL_SERVER_ERROR`, and `buses.byLine` does the same when every probe fails — an outage must not reach the UI as "no buses are running".
+- `stops.getFromTimetable` — `stops.get`'s shape from the stored timetable alone, no Moventis call. The drawer asks it from the first failed live attempt, and shows it only when it holds no live times from the last two minutes, because recent live times know about a late bus and the timetable does not. Moventis outages arrive as timeouts and as an HTML page with a 200; `getStopSchedule` returns null for both.
+- `stops.getByExternalIds` — bare stops for the saved-stops list. Database-only and includes soft-deleted stops, unlike every other stop query. `stops.get` would fire a live Moventis request per stop, so resolving N saved ids through it would push at least N calls through the 5 req/s throttle before the map could draw anything.
 - `directions.plan` — bus itineraries between two points (see Directions), timed from Moventis's live boards: up to 12 requests in the queue's `"batch"` lane, so it answers in a second or a few. It throws `PRECONDITION_FAILED` when the day has no stored timetable rather than returning an empty list, for the same reason `stops.get` throws on a full outage.
 - `content.lines` / `content.line` / `content.stops` / `content.stop` — the line and stop pages' data (`packages/api/src/routers/content.ts`), from the database only: timetables come through `readStoredTimetable` and `lib/timetable-views.ts`, cached for an hour and keyed by Lleida's date. Nothing here calls Moventis, so a crawler fetching every page never reaches the 5 req/s throttle.
 
@@ -215,7 +216,7 @@ The bar's footprint is `--nav-height` in `globals.css` (`4rem` plus the safe-are
 
 Each arrival card says how far that bus has slipped from the first time we listed it (`▲ +2 min` / `▼ −1 min`). Moventis gives no vehicle id, so `packages/shared/src/lib/arrival-drift.ts` matches one refresh's arrivals against the previous ones by order and proximity alone; a track's baseline is its first prediction, and one first seen as a timetable time keeps that printed time, so going live reads as "live minus timetable".
 
-`apps/web/src/hooks/use-arrival-drift.ts` keeps the tracks per journey in a **module-level** store keyed by `Stop.externalId` — a ref would reset every baseline each time the drawer closed — and advances exactly once per `dataUpdatedAt`, which is what makes calling it from a `useMemo` safe under StrictMode. Feed it the _unfiltered_ `details.schedules`: hiding already-past times from the alignment reads as a bus vanishing on every refresh. The toggle is `arrivalDrift` in `useSettings`, on by default.
+`apps/web/src/hooks/use-arrival-drift.ts` keeps the tracks per journey in a **module-level** store keyed by `Stop.externalId` — a ref would reset every baseline each time the drawer closed — and advances exactly once per stop board (`fetchedAt`), which is what makes calling it from a `useMemo` safe under StrictMode. Feed it the _unfiltered_ `details.schedules`: hiding already-past times from the alignment reads as a bus vanishing on every refresh. The toggle is `arrivalDrift` in `useSettings`, on by default.
 
 ### Live bus positions
 
@@ -243,15 +244,14 @@ listeners and three different capped sets.
 
 Three things are load-bearing and not visible in the code:
 
-- **`stops.nextArrivals` costs one upstream request per stop, not one per route.**
+- **A pin's `stops.get` costs one upstream request per stop, not one per route.**
   `GetTiemposParada` answers with every line serving the stop whatever route id the URL
-  names, so unlike `stops.get` — which fans out over the stop's routes and merges — this asks
-  once. `schedule-contract.test.ts` pins that against the two recorded snapshots; if it ever
-  stops holding, this feature's budget triples silently. The route it asks about is one that
-  operates today where possible, because a dormant line's id answers the `{"idLinea":"N"}`
+  names, so this asks once. `schedule-contract.test.ts` pins that against the two recorded snapshots; if it ever
+  stops holding, stops show only some of their lines. The route it asks about is a running one
+  where possible, because a dormant line's id answers the `{"idLinea":"N"}`
   sentinel and a stop served by a running line would report nothing.
 - **The cap is not what protects the drawer — the priority lane is.** `ThrottledQueue` has
-  three lanes: `nextArrivals` is the only caller that passes `"low"`, `directions.plan` the
+  three lanes: a pin's request (the `x-low-priority` header) is the only one that runs as `"low"`, `directions.plan` the
   only one that passes `"batch"` (between the two, so a plan never delays a tap), and
   everything else defaults to `"high"` and keeps its old behaviour. Capping alone was tried first and is not
   sufficient: with 15 legitimate prefetches queued FIFO ahead of a tap, 7 of 11 drawer opens
@@ -268,7 +268,7 @@ Three things are load-bearing and not visible in the code:
 
 The pill names a selected line where the stop serves one and falls back to the earliest of
 any line otherwise, so a saved stop off every selected line still answers "what comes here?".
-`SettleCache` (`packages/api/src/lib/settle-cache.ts`) backs both this and `buses.byLine`:
+`SettleCache` (`packages/api/src/lib/settle-cache.ts`) backs `buses.byLine`:
 an entry serves callers while in flight, plus a TTL measured from **settlement** — timing it
 from the start deduplicates nothing when the queue is the reason the work is slow.
 

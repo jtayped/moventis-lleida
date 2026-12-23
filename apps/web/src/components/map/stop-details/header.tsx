@@ -20,7 +20,7 @@ interface StopDetailsHeaderProps {
   externalId: string;
   name: string;
   position: { lat: number; lng: number };
-  lines: Line[];
+  lines: Pick<Line, "code" | "color">[];
   /** Soonest arrival per line code. A line absent from it has none due. */
   nextByLine: Map<string, Date>;
   dataUpdatedAt: number | null;

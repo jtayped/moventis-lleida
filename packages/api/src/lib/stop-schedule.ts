@@ -7,7 +7,11 @@ import {
 import axios, { AxiosError } from "axios";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { moventisQueue, type QueuePriority } from "./throttle";
+import {
+  moventisQueue,
+  type QueuePriority,
+  type QueueTicket,
+} from "./throttle";
 import { fromWallClock, toWallClock } from "./zoned-time";
 
 type ApiJourneyDetail = z.infer<typeof scheduleSchema>;
@@ -111,7 +115,7 @@ const MOVENTIS_TIMEOUT_MS = 8_000;
 function fetchSchedulesRaw(
   externalStopId: string,
   externalRouteId: string,
-  priority: QueuePriority,
+  priority: QueuePriority | QueueTicket,
 ): Promise<unknown> {
   const url = `https://www.moventis.es/api/json/GetTiemposParada/es/${externalStopId}/${externalRouteId}/0`;
   return moventisQueue.schedule(
@@ -178,7 +182,7 @@ export function parseSchedulesResponse(data: unknown, now: Date): Schedules {
 export async function getStopSchedule(
   externalStopId: string,
   externalRouteId: string,
-  priority: QueuePriority = "high",
+  priority: QueuePriority | QueueTicket = "high",
 ): Promise<Schedules | null> {
   try {
     const data = await fetchSchedulesRaw(
@@ -186,6 +190,13 @@ export async function getStopSchedule(
       externalRouteId,
       priority,
     );
+    // axios hands back a string only when the body was not JSON. During an
+    // outage Moventis serves its HTML error page with a 200, so this is the
+    // service being down, not the contract changing.
+    if (typeof data === "string") {
+      console.error("Moventis API answered with a non-JSON body");
+      return null;
+    }
     return parseSchedulesResponse(data, new Date());
   } catch (error) {
     if (error instanceof z.ZodError) {

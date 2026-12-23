@@ -1,7 +1,16 @@
 import { api } from "@/trpc/react";
+import { useQueryClient } from "@tanstack/react-query";
+import { getQueryKey } from "@trpc/react-query";
 import { DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
-import { useCallback, useMemo, useRef, useState, useEffect } from "react";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useEffect,
+  type ReactNode,
+} from "react";
 import StopDetailsSkeleton from "./loading";
 import StopDetailsError from "./error";
 import StopDetailsHeader from "./header";
@@ -22,7 +31,17 @@ import { isNewStop, stopPath } from "@/lib/stops";
 import { Link } from "@/i18n/link";
 import { formatTimeAgo } from "@/lib/time";
 import { Button } from "@/components/ui/button";
-import type { PullCommit, Schedules } from "@moventis/shared";
+import {
+  soonestByLine,
+  type PullCommit,
+  type Schedules,
+} from "@moventis/shared";
+import {
+  freshFor,
+  isAwaitingAnother,
+  STOP_FRESH_MS,
+  takeOver,
+} from "@/lib/stop-live";
 import { useArrivalDrift, type DriftLookup } from "@/hooks/use-arrival-drift";
 import { useDrawerPull } from "@/hooks/use-drawer-pull";
 import { useSettings } from "@/hooks/use-settings";
@@ -96,65 +115,24 @@ const SrLabels = ({
   );
 };
 
-/**
- * A refetch that failed while a usable timetable is still on screen. Sits with
- * the header's "actualitzat X" rather than replacing the page, because the times
- * below it are still the best answer anyone at the stop has.
- */
-const StaleNotice = ({
-  dataUpdatedAt,
+/** Something about the times below is not what it should be, and a way to retry. */
+const RetryNotice = ({
+  children,
   isFetching,
   refetch,
 }: {
-  dataUpdatedAt: number | null;
-  isFetching: boolean;
-  refetch: () => void;
-}) => {
-  const lang = useLang();
-  const t = stopDetailsCopy[lang];
-  const ago = formatTimeAgo(dataUpdatedAt, lang);
-
-  return (
-    <div className="mt-3 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
-      <TriangleAlert size={14} className="shrink-0" />
-      <span className="min-w-0 flex-1">
-        {t.stale(ago, ago === mapCopy[lang].time.agoNow)}
-      </span>
-      <Button
-        onClick={() => refetch()}
-        variant="ghost"
-        size="sm"
-        disabled={isFetching}
-        className="h-7 shrink-0 px-2 text-xs underline underline-offset-2"
-      >
-        {t.retry}
-      </Button>
-    </div>
-  );
-};
-
-/**
- * Some of the stop's lines answered and some did not. The timetable below is
- * real but incomplete, and a missing line here looks exactly like a line with
- * no buses left today — so it has to be named, or the person waits for a bus
- * the drawer never mentions.
- */
-const PartialNotice = ({
-  failedRoutes,
-  isFetching,
-  refetch,
-}: {
-  failedRoutes: string[];
+  children: ReactNode;
   isFetching: boolean;
   refetch: () => void;
 }) => {
   const t = stopDetailsCopy[useLang()];
   return (
-    <div className="mt-3 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+    <div
+      role="status"
+      className="mt-3 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300"
+    >
       <TriangleAlert size={14} className="shrink-0" />
-      <span className="min-w-0 flex-1">
-        {t.partial(failedRoutes, t.joinLines(failedRoutes))}
-      </span>
+      <span className="min-w-0 flex-1">{children}</span>
       <Button
         onClick={() => refetch()}
         variant="ghost"
@@ -167,6 +145,13 @@ const PartialNotice = ({
     </div>
   );
 };
+
+/**
+ * How long live times outlast Moventis going quiet. They are absolute instants,
+ * so for a couple of minutes a late bus is still better described by them than
+ * by the printed timetable; past that the timetable takes over.
+ */
+const LIVE_MAX_AGE_MS = 2 * 60_000;
 
 const StopDetails = ({
   externalId,
@@ -185,7 +170,8 @@ const StopDetails = ({
     stepDrawerSnap,
   } = useBusFinder();
   const { settings } = useSettings();
-  const t = stopDetailsCopy[useLang()];
+  const lang = useLang();
+  const t = stopDetailsCopy[lang];
 
   // Pulling down past the top of the timetable drops the sheet a snap; pulling
   // up past the bottom grows it. The scroller is a Radix viewport, so the
@@ -212,11 +198,23 @@ const StopDetails = ({
     [routes],
   );
 
+  const queryClient = useQueryClient();
+  const queryKey = useMemo(
+    () => getQueryKey(api.stops.get, { externalId }, "query"),
+    [externalId],
+  );
+  // Read while rendering, before the query below subscribes: a pin's request
+  // may be in flight, and it is low priority.
+  const joined = useMemo(
+    () => isAwaitingAnother(queryClient, queryKey),
+    [queryClient, queryKey],
+  );
   const {
-    data: details,
+    data: live,
     isLoading,
     isFetching,
     isError,
+    failureCount,
     dataUpdatedAt,
     refetch,
   } = api.stops.get.useQuery(
@@ -226,27 +224,49 @@ const StopDetails = ({
       // list only ever shrinks — `now` ticks every 30s and past arrivals are
       // filtered out — until it claims the stop has no schedules at all.
       refetchInterval: 30_000,
-      // Nothing to keep fresh while the phone is in a pocket, and every poll is
-      // a live Moventis request per route on the stop.
+      // Nothing to keep fresh while the phone is in a pocket, and a poll can
+      // cost a live Moventis request.
       refetchIntervalInBackground: false,
+      staleTime: freshFor(STOP_FRESH_MS),
     },
   );
-
-  // Fed the unfiltered schedules on purpose: the drift alignment compares each
-  // refresh's whole list against the previous one, and handing it the filtered
-  // list would make every departed bus read as one that vanished.
-  const getDrift = useArrivalDrift({
-    stopExternalId: externalId,
-    schedules: details?.schedules,
-    dataUpdatedAt,
-    enabled: settings.arrivalDrift,
-  });
+  useEffect(() => {
+    if (joined) void takeOver(queryClient, queryKey, refetch);
+  }, [joined, queryClient, queryKey, refetch]);
 
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
+
+  // When the board was read, on this browser's clock.
+  const boardAt = live ? dataUpdatedAt - live.ageMs : 0;
+  // A held board can be long expired when the drawer opens on it, so the first
+  // failed attempt counts, not only the last retry.
+  const liveExpired =
+    (isError || failureCount > 0) && now - boardAt > LIVE_MAX_AGE_MS;
+  const timetable = api.stops.getFromTimetable.useQuery(
+    { externalId },
+    {
+      // From the first failed attempt, not once the retries run out: each one
+      // can take Moventis's whole timeout, and someone is waiting at the stop.
+      enabled: live ? liveExpired : failureCount > 0,
+      refetchInterval: 60_000,
+    },
+  );
+  const details = live && !liveExpired ? live : (timetable.data ?? live);
+  const isTimetable = !!details && details !== live;
+
+  // Fed the unfiltered schedules on purpose: the drift alignment compares each
+  // refresh's whole list against the previous one, and handing it the filtered
+  // list would make every departed bus read as one that vanished.
+  const getDrift = useArrivalDrift({
+    stopExternalId: externalId,
+    schedules: live?.schedules,
+    fetchedAt: live?.fetchedAt,
+    enabled: settings.arrivalDrift,
+  });
 
   const filteredSchedules = useMemo(() => {
     if (!details?.schedules) return [];
@@ -279,20 +299,16 @@ const StopDetails = ({
    * Built from `filteredSchedules`, so a time that has already passed can
    * never become the headline.
    */
-  const nextByLine = useMemo(() => {
-    const next = new Map<string, Date>();
-    for (const line of filteredSchedules) {
-      for (const journey of line.journeys) {
-        for (const time of journey.scheduledTimes) {
-          const best = next.get(line.lineCode);
-          if (!best || time.arrivalTime.getTime() < best.getTime()) {
-            next.set(line.lineCode, time.arrivalTime);
-          }
-        }
-      }
-    }
-    return next;
-  }, [filteredSchedules]);
+  const nextByLine = useMemo(
+    () =>
+      new Map(
+        soonestByLine(filteredSchedules, now).map((next) => [
+          next.lineCode,
+          next.arrivalTime,
+        ]),
+      ),
+    [filteredSchedules, now],
+  );
 
   // Distinguishes "this stop has no schedules" from "the schedules we have are
   // all in the past" — the second is stale data, and says to refresh.
@@ -371,7 +387,7 @@ const StopDetails = ({
     return "error";
   }, [relevantLines, lineBusStatus]);
 
-  if (isLoading) {
+  if (!details && (isLoading || timetable.isLoading)) {
     return (
       <>
         <SrLabels variant={variant} />
@@ -380,9 +396,9 @@ const StopDetails = ({
     );
   }
 
-  // Only when there is nothing to show. React Query keeps `data` when a
-  // background refetch fails, and on a bad signal at the stop itself a readable
-  // timetable — even a few minutes old — beats an error screen.
+  // Only when there is nothing to show, neither live times nor the timetable.
+  // React Query keeps `data` when a background refetch fails, and on a bad
+  // signal at the stop itself readable times beat an error screen.
   if (!details) {
     return (
       <>
@@ -396,6 +412,8 @@ const StopDetails = ({
     );
   }
 
+  const ago = formatTimeAgo(boardAt, lang);
+
   return (
     <StopDetailsShell variant={variant}>
       <SrLabels name={details.name} variant={variant} />
@@ -405,31 +423,47 @@ const StopDetails = ({
         position={{ lat: details.latitude, lng: details.longitude }}
         lines={details.routes}
         nextByLine={nextByLine}
-        dataUpdatedAt={dataUpdatedAt}
+        // The timetable was not "updated just now" in any sense a reader means.
+        dataUpdatedAt={isTimetable ? null : boardAt}
         isFetching={isFetching}
         refetch={refetch}
         variant={variant}
       />
 
-      {isError && (
-        <StaleNotice
-          dataUpdatedAt={dataUpdatedAt}
-          isFetching={isFetching}
-          refetch={refetch}
-        />
+      {isTimetable ? (
+        <RetryNotice isFetching={isFetching} refetch={refetch}>
+          {t.timetableOnly}
+        </RetryNotice>
+      ) : (
+        <>
+          {isError && (
+            <RetryNotice isFetching={isFetching} refetch={refetch}>
+              {t.stale(ago, ago === mapCopy[lang].time.agoNow)}
+            </RetryNotice>
+          )}
+          {details.timetableRoutes.length > 0 && (
+            <RetryNotice isFetching={isFetching} refetch={refetch}>
+              {t.timetableLines(
+                details.timetableRoutes,
+                t.joinLines(details.timetableRoutes),
+              )}
+            </RetryNotice>
+          )}
+        </>
       )}
 
+      {/* A missing line looks exactly like a line with no buses left today, so
+          it has to be named, or the person waits for a bus the drawer never
+          mentions. */}
       {details.failedRoutes.length > 0 && (
-        <PartialNotice
-          failedRoutes={details.failedRoutes}
-          isFetching={isFetching}
-          refetch={refetch}
-        />
+        <RetryNotice isFetching={isFetching} refetch={refetch}>
+          {t.partial(details.failedRoutes, t.joinLines(details.failedRoutes))}
+        </RetryNotice>
       )}
 
       <StopNavigation externalId={externalId} />
 
-      {isBusLocationEnabled && !details.deletedAt && (
+      {isBusLocationEnabled && !details.deletedAt && !isTimetable && (
         <LiveBusStatus
           status={liveStatus}
           count={liveCount}
@@ -471,7 +505,7 @@ const StopDetails = ({
           {/* Inside the scroller, not pinned above it: this is a key you read
               once, and on a phone every fixed row above the timetable is a row
               the timetable does not get. */}
-          {hasTimetableOnlyTime && <ScheduleLegend />}
+          {hasTimetableOnlyTime && !isTimetable && <ScheduleLegend />}
           {filteredSchedules.length === 0 ? (
             <div className="text-muted-foreground py-8 text-center">
               {hadTimes ? (

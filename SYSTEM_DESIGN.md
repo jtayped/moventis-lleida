@@ -92,11 +92,11 @@ All interaction with the Moventis API is contained in `packages/api/src/lib/stop
 **Error handling within `getStopSchedule`:**
 
 - `z.ZodError` (schema contract broken) → rethrow as `TRPCError` with code `"INTERNAL_SERVER_ERROR"`. This is not a transient fault; it surfaces a change in the upstream API.
-- `AxiosError` (network failure) → log to console, return `null`. The UI shows an empty/error state.
+- `AxiosError` (network failure) or a non-JSON body (Moventis serves its error page with a 200) → log to console, return `null`. The UI shows the stored timetable with a warning, or an error state when there is none.
 - Unknown errors → log to console, return `null`.
 - Never use a single catch-all that makes different failure modes indistinguishable.
 
-**Multi-route stops:** `getStopSchedule` is called once per route and results are merged with `Promise.all`. Never call it with only `routes[0]` when a stop may belong to multiple routes.
+**Multi-route stops:** one answer lists every line at the stop, so `lib/stop-boards.ts` asks once, about a running route.
 
 ### 3.4 Validation at the API Boundary
 
@@ -163,7 +163,7 @@ The app uses a two-tier fetching strategy:
 | ----------------------------- | -------------------------------------------- | -------------------------------- |
 | Routes (static)               | RSC in `page.tsx`                            | Next.js `unstable_cache`, 1 week |
 | Stops (semi-static, filtered) | Client via tRPC `useQuery`                   | TanStack Query, 30 s stale       |
-| Stop schedules (real-time)    | Client via tRPC `useQuery` on stop selection | No cache (`staleTime: 0`)        |
+| Stop schedules (real-time)    | Client via tRPC `useQuery` on stop selection | One entry per stop, 30 s fresh   |
 
 **Rules:**
 
@@ -173,7 +173,7 @@ The app uses a two-tier fetching strategy:
   enabled: debouncedSelectedRoutes.length > 0 ||
     debouncedQuery.trim().length > 0;
   ```
-- Real-time queries (`stops.get`) set `staleTime: 0` and `refetchInterval` appropriate to the update frequency of the underlying data (suggest 30 s for arrival times).
+- Real-time queries (`stops.get`) set a `staleTime` counted from the board's age and `refetchInterval` appropriate to the update frequency of the underlying data (suggest 30 s for arrival times).
 
 ### 5.2 State Management
 
@@ -224,13 +224,13 @@ NEXT_PUBLIC_MAPS_MAP_ID  — Google Cloud Map ID (required for AdvancedMarker)
 
 ### 6.1 Failure Mode Taxonomy
 
-| Error origin                             | Expected handling                                                            |
-| ---------------------------------------- | ---------------------------------------------------------------------------- |
-| Moventis API network failure             | Return `null` from `getStopSchedule`; UI shows error state with retry button |
-| Moventis API schema change (Zod failure) | Throw `TRPCError` `INTERNAL_SERVER_ERROR`; surfaces in UI as error state     |
-| DB not found                             | Throw `TRPCError` `NOT_FOUND`; handled at the call site                      |
-| Invalid user input                       | Zod schema on the procedure input; tRPC returns a typed `zodError`           |
-| Unknown runtime error                    | Log to console, do not swallow silently                                      |
+| Error origin                                  | Expected handling                                                                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Moventis API network failure or non-JSON body | Return `null` from `getStopSchedule`; UI shows the stored timetable with a warning, or the error state when there is none |
+| Moventis API schema change (Zod failure)      | Throw `TRPCError` `INTERNAL_SERVER_ERROR`; UI falls back the same way                                                     |
+| DB not found                                  | Throw `TRPCError` `NOT_FOUND`; handled at the call site                                                                   |
+| Invalid user input                            | Zod schema on the procedure input; tRPC returns a typed `zodError`                                                        |
+| Unknown runtime error                         | Log to console, do not swallow silently                                                                                   |
 
 ### 6.2 UI Error States
 
