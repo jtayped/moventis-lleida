@@ -12,7 +12,7 @@ import RoutePaths from "@/components/map/route-paths";
 import BusMarkersRenderer from "@/components/map/bus-markers-renderer";
 import InitialStopFocus from "@/components/map/initial-stop-focus";
 import { Button } from "../ui/button";
-import { env } from "@/env";
+import { MAPS_MAP_ID } from "@/lib/public-env";
 import SearchPanel from "@/components/map/search-panel";
 import StopDetails from "@/components/map/stop-details";
 import { Panel } from "@/components/map/panel";
@@ -313,7 +313,7 @@ const BusMap = () => {
       </div>
 
       <MapComponent
-        mapId={env.NEXT_PUBLIC_MAPS_MAP_ID || undefined}
+        mapId={MAPS_MAP_ID || undefined}
         colorScheme={resolvedTheme === "dark" ? "DARK" : "LIGHT"}
         bounds={INITIAL_BOUNDS}
         restrictions={{ latLngBounds: RESTRICTED_BOUNDS, strictBounds: false }}

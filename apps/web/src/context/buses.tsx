@@ -169,12 +169,9 @@ export const BusFinderProvider = ({
   );
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Written from the undebounced selection: a refresh within the debounce
-  // window would otherwise drop the most recent toggle.
   useUrlSelection(selectedRoutes, selectedStopId);
 
   const debouncedQuery = useDebounce(searchQuery);
-  const debouncedSelectedRoutes = useDebounce(selectedRoutes);
 
   const { data: routes = [] } = api.routes.getAll.useQuery(undefined, {
     staleTime: 24 * 60 * 60 * 1000, // treat as fresh for 24h; seeded by SSR prefetch
@@ -189,9 +186,7 @@ export const BusFinderProvider = ({
 
   // One query per selected route so React Query caches each line independently.
   const routeQueries = api.useQueries((t) =>
-    debouncedSelectedRoutes.map((code) =>
-      t.stops.getByRoute({ routeCode: code }),
-    ),
+    selectedRoutes.map((code) => t.stops.getByRoute({ routeCode: code })),
   );
 
   // Search-only query: only runs when there are no selected routes but the user
@@ -204,9 +199,7 @@ export const BusFinderProvider = ({
   } = api.stops.getMany.useQuery(
     { routeCodes: [], query: debouncedQuery },
     {
-      enabled:
-        debouncedSelectedRoutes.length === 0 &&
-        debouncedQuery.trim().length > 0,
+      enabled: selectedRoutes.length === 0 && debouncedQuery.trim().length > 0,
     },
   );
 
@@ -223,7 +216,7 @@ export const BusFinderProvider = ({
 
   // Apply client-side name filter when routes are selected and a query is typed.
   const stops = useMemo(() => {
-    if (debouncedSelectedRoutes.length === 0) {
+    if (selectedRoutes.length === 0) {
       return searchStops ?? [];
     }
     if (!debouncedQuery.trim()) {
@@ -231,11 +224,11 @@ export const BusFinderProvider = ({
     }
     const q = debouncedQuery.toLowerCase();
     return routeStops.filter((s) => s.name.toLowerCase().includes(q));
-  }, [debouncedSelectedRoutes.length, searchStops, routeStops, debouncedQuery]);
+  }, [selectedRoutes.length, searchStops, routeStops, debouncedQuery]);
 
   const isLoadingStops =
     routeQueries.some((q) => q.isLoading) ||
-    (debouncedSelectedRoutes.length === 0 && isSearchLoading);
+    (selectedRoutes.length === 0 && isSearchLoading);
 
   // Every one of these queries falls back to `[]`, so a failure draws an empty
   // map or an empty search instead of saying anything went wrong.
@@ -432,7 +425,7 @@ export const BusFinderProvider = ({
   });
 
   const value = {
-    routes: routes as Line[],
+    routes,
     stops,
     selectedRoutes,
     isLoadingStops,

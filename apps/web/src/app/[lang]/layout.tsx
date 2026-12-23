@@ -46,6 +46,13 @@ const geist = Geist({
 const THEME_INIT_SCRIPT = `(function(){try{var s=JSON.parse(localStorage.getItem("moventis:settings")||"{}");var t=s&&s.theme;var dark=t==="dark"||(t!=="light"&&window.matchMedia("(prefers-color-scheme: dark)").matches);if(dark)document.documentElement.classList.add("dark");}catch(e){}})();`;
 
 /**
+ * Marks `<html>` when this device has answered the storage notice, so the
+ * server-rendered notice is hidden before first paint. Reads the key and the
+ * answers `use-cookie-consent.ts` owns, as literals for the reason above.
+ */
+const CONSENT_INIT_SCRIPT = `(function(){try{var s=JSON.parse(localStorage.getItem("moventis:consent")||"{}").status;if(s==="accepted"||s==="declined")document.documentElement.setAttribute("data-consent-answered","");}catch(e){}})();`;
+
+/**
  * The only host whose traffic belongs in the numbers. Umami's `data-domains`
  * makes the script ignore every other one, so a `pnpm dev` on localhost, a
  * preview deploy, or anyone running a fork with our website id inherited from
@@ -85,12 +92,14 @@ export default async function RootLayout({
   const umamiWebsiteId = env.NEXT_PUBLIC_UMAMI_WEBSITE_ID;
 
   return (
-    // suppressHydrationWarning: the script above may add `class="dark"` to this
-    // element before React hydrates, which would otherwise flag as a mismatch
-    // against the class-less server render. Scoped to this one element only.
+    // suppressHydrationWarning: the scripts above may add `class="dark"` and
+    // `data-consent-answered` to this element before React hydrates, which would
+    // otherwise flag as a mismatch against the bare server render. Scoped to
+    // this one element only.
     <html lang={lang} className={`${geist.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: CONSENT_INIT_SCRIPT }} />
         <JsonLd data={websiteJsonLd(lang)} />
       </head>
       <body className="lowercase">
