@@ -181,6 +181,23 @@ describe("stops.get", () => {
     ]);
   });
 
+  it("leaves the route geometry out of the answer", async () => {
+    mockedSchedule.mockResolvedValue([]);
+    const { findUnique, call, callTimetable } = stopCaller(twoRouteStop, [
+      timetableRow({ code: "1", externalId: "101" }),
+    ]);
+
+    await call({ externalId: "10211" });
+    await callTimetable({ externalId: "10211" });
+
+    // Reads with a `select` only pick the route to ask and are never returned.
+    const returned = findUnique.mock.calls.filter(([args]) => args.include);
+    expect(returned).toMatchObject([
+      [{ include: { routes: { omit: { path: true } } } }],
+      [{ include: { routes: { omit: { path: true } } } }],
+    ]);
+  });
+
   it("spends one upstream request on a stop with several lines", async () => {
     mockedSchedule.mockResolvedValue([
       ...wholeStop,
