@@ -6,10 +6,9 @@
 # application before starting its replacement. It reaches the database as
 # `moventis-postgres`. See docs/deployment.md.
 #
-# It names prebuilt images and must never gain a `build:` key again: GitHub
-# Actions builds and pushes the images (.github/workflows/release.yml) and the
-# VPS only pulls. Adding `build:` back here silently moves a Next compile onto a
-# shared host — see docs/decisions/0001-build-in-ci-deploy-images.md.
+# It names prebuilt images and must never gain a `build:` key: GitHub Actions
+# builds and pushes them (.github/workflows/release.yml) and the VPS only pulls.
+# A `build:` here silently moves a Next compile onto a shared host.
 #
 # ${TAG} pins a specific image (the commit sha) for a manual rollback; it
 # defaults to `main`, the tag every release moves.

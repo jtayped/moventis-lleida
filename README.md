@@ -24,7 +24,7 @@ el web oficial de moventis es consulta gairebé sempre des del mòbil, dret a la
 
 les dades arriben per dos camins amb ritmes molt diferents.
 
-**línies, parades i dies de servei.** `apps/scraper` les descobreix cada nit a les 03:00 i les desa a postgresql. el web les llegeix d'allà amb una cache d'una setmana, així que el mapa es dibuixa sense tocar moventis.
+**línies, parades i dies de servei.** `apps/scraper` les descobreix cada nit a les 03:00 i les desa a postgresql. el web les llegeix d'allà amb una cache d'una hora, així que el mapa es dibuixa sense tocar moventis.
 
 **arribades.** es demanen a moventis en el moment que obres una parada i no es guarden enlloc. cada arribada ve marcada com a hora real (un desplaçament, `5 min 30 s`) o com a hora d'horari (un rellotge, `14:35`), i totes dues es normalitzen a `Date`. moventis parla sempre en hora de lleida i els servidors van en utc, de manera que la conversió passa per `zoned-time.ts` i mai per `setHours`.
 
@@ -84,6 +84,6 @@ fusionar a `main` és l'únic camí a producció. ci construeix les dues imatges
 
 ## on mirar després
 
-- [`AGENTS.md`](AGENTS.md): l'arquitectura llarga i les trampes que ja han picat alguna vegada.
+- [`AGENTS.md`](AGENTS.md): el mínim que necessita un agent, amb les ordres, les regles de producció i l'api de moventis.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): com es treballa en aquest repositori.
 - [`DESIGN.md`](DESIGN.md) i [`PRODUCT.md`](PRODUCT.md): els criteris visuals i de producte.

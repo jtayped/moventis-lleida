@@ -27,9 +27,9 @@ Modern, lightweight, civic. Feels like city infrastructure that actually got upd
 1. **Information over chrome**: Every pixel of UI should serve the data. If removing an element doesn't break the user's ability to read arrival times, it shouldn't be there.
 2. **Mobile-outdoor first**: Designed for a phone in sunlight at a bus stop. Tap targets are generous, text is readable without squinting, contrast holds in high ambient light.
 3. **Civic without institutional**: Public-service usefulness with modern restraint. Approachable and local, not bureaucratic or corporate.
-4. **Let the lines speak**: Per-line transit colors are the primary visual identity. Brand color anchors chrome and interactive elements; it never competes with line colors.
+4. **Let the lines speak**: Per-line transit colors are the primary visual identity. Chrome and interactive elements stay neutral, so they never compete with line colors.
 5. **Speed signals trust**: Instant perceived feedback — loading states, live countdown timers, refresh animations — reassures the user standing at the stop that the data is current.
 
 ## Accessibility & Inclusion
 
-WCAG 2.1 AA minimum across all interactive elements. Mobile-outdoor optimizations: large tap targets (minimum 44px), high-contrast mode support, legible in direct sunlight (avoid low-chroma grays for functional text). Reduced-motion alternatives for all animations.
+WCAG 2.1 AA minimum across all interactive elements. Mobile-outdoor optimizations: large tap targets (minimum 44px), legible in direct sunlight (avoid low-chroma grays for functional text). Reduced-motion alternatives for all animations.

@@ -1,5 +1,9 @@
 import { TIME_ZONE } from "@moventis/shared";
 
+// Moventis clock times are Lleida's and servers run in UTC, so never resolve one
+// with `setHours`, `getHours` or `new Date(y, m, d)`. Those use the host's zone
+// and only look right on a machine in Spain.
+
 /**
  * A clock reading in {@link TIME_ZONE} — the numbers a clock in Lleida shows,
  * carrying no offset of their own.

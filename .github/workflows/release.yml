@@ -1,7 +1,7 @@
 name: release
 
 # Builds both images and hands Coolify a tag to pull. Nothing is built on the
-# VPS any more (docs/decisions/0001-build-in-ci-deploy-images.md).
+# VPS (docs/deployment.md).
 #
 # An image is never published from code that has not been verified. A push to
 # main whose tree already passed `ci` on its pull request goes straight to the

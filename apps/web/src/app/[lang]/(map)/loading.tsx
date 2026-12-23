@@ -6,6 +6,9 @@ import React from "react";
 import { useLang } from "@/i18n/lang-context";
 import { mapCopy } from "@/i18n/copy/map";
 
+// Keep loading screens inside a route group. One at `app/` or `app/[lang]/`
+// makes every page stream a 200 before it runs, so a 404 becomes a soft 404 and
+// a redirect a meta refresh.
 const LoadingScreen = () => {
   const t = mapCopy[useLang()].loading;
 
