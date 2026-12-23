@@ -1,8 +1,9 @@
 "use client";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { APIProvider, Map } from "@vis.gl/react-google-maps";
 import { MAPS_API_KEY } from "@/lib/public-env";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { useLang } from "@/i18n/lang-context";
 import { mapCopy } from "@/i18n/copy/map";
 
@@ -26,8 +27,19 @@ interface MapComponentProps {
   colorScheme?: "LIGHT" | "DARK";
   restrictions?: google.maps.MapRestriction | undefined | null;
   className?: string;
+  /**
+   * Covers the map until it has drawn its first tiles or someone uses it. Has to
+   * show the same view: once the map exists, touches go through to it.
+   */
+  loading?: (created: boolean) => React.ReactNode;
   children?: React.ReactNode;
 }
+
+/** How long a loaded map may go without reporting its tiles before it is shown anyway. */
+const TILES_TIMEOUT_MS = 10_000;
+
+/** Matches the cover's `duration-500`. */
+const FADE_MS = 500;
 
 // Applied only when no Map ID is set. When a Map ID is configured, set styles
 // via Google Cloud Console > Map Styles instead.
@@ -100,6 +112,7 @@ const MapComponent = ({
   restrictions,
   defaultZoom = 1,
   defaultCenter = { lat: 0, lng: 0 },
+  loading,
   children,
 }: MapComponentProps) => {
   const t = mapCopy[useLang()].ui;
@@ -114,6 +127,25 @@ const MapComponent = ({
   // A blocked key, a dead connection or an ad blocker all end here. Without it
   // the page is a blank rectangle with the search field floating over nothing.
   const [loadFailed, setLoadFailed] = useState(false);
+
+  // Up here for the same reason as the camera: a theme flip draws the new map
+  // over the view the user is already on, so the cover must not come back.
+  const [apiLoaded, setApiLoaded] = useState(false);
+  const [created, setCreated] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const [covered, setCovered] = useState(true);
+
+  useEffect(() => {
+    if (!apiLoaded || revealed) return;
+    const timer = setTimeout(() => setRevealed(true), TILES_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [apiLoaded, revealed]);
+
+  useEffect(() => {
+    if (!revealed) return;
+    const timer = setTimeout(() => setCovered(false), FADE_MS);
+    return () => clearTimeout(timer);
+  }, [revealed]);
 
   if (loadFailed) {
     return (
@@ -130,9 +162,20 @@ const MapComponent = ({
     );
   }
 
+  const revealOnUse = created ? () => setRevealed(true) : undefined;
+
   return (
-    <div className={className}>
-      <APIProvider apiKey={MAPS_API_KEY} onError={() => setLoadFailed(true)}>
+    <div
+      className={cn("relative", className)}
+      onPointerDownCapture={revealOnUse}
+      onWheelCapture={revealOnUse}
+      onKeyDownCapture={revealOnUse}
+    >
+      <APIProvider
+        apiKey={MAPS_API_KEY}
+        onLoad={() => setApiLoaded(true)}
+        onError={() => setLoadFailed(true)}
+      >
         <Map
           // `colorScheme` (like `mapId` and `renderingType`) is fixed at
           // creation time in the underlying Maps JS SDK — changing the prop in
@@ -150,7 +193,9 @@ const MapComponent = ({
           defaultZoom={camera ? camera.zoom : bounds ? undefined : defaultZoom}
           onCameraChanged={({ detail }) => {
             cameraRef.current = { center: detail.center, zoom: detail.zoom };
+            setCreated(true);
           }}
+          onTilesLoaded={() => setRevealed(true)}
           gestureHandling="greedy"
           disableDefaultUI
           mapId={mapId}
@@ -165,6 +210,17 @@ const MapComponent = ({
           {children}
         </Map>
       </APIProvider>
+      {loading && covered && (
+        <div
+          className={cn(
+            "absolute inset-0 z-1 transition-opacity duration-500",
+            created && "pointer-events-none",
+            revealed && "opacity-0",
+          )}
+        >
+          {loading(created)}
+        </div>
+      )}
     </div>
   );
 };

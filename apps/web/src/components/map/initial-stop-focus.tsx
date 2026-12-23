@@ -7,7 +7,7 @@ import MapPinsRenderer from "@/components/map/pins/pins-renderer";
 import { PANEL_PAN_OFFSET_PX, useIsDesktop } from "@/hooks/use-is-desktop";
 
 /** Close enough to read the street a stop is on. */
-const FOCUS_ZOOM = 16;
+export const FOCUS_ZOOM = 16;
 
 /**
  * Stops already panned to, by `externalId`. Module-level on purpose: this
@@ -16,6 +16,10 @@ const FOCUS_ZOOM = 16;
  * yank the map back to the `?stop=` stop after the user had panned away.
  */
 const pannedStopIds = new Set<string>();
+
+/** Whether the map has already opened on this stop, and so will not again. */
+export const hasPannedTo = (externalId: string) =>
+  pannedStopIds.has(externalId);
 
 /**
  * Makes a `?stop=` link land somewhere. On its own that param opens the drawer
@@ -46,19 +50,31 @@ const InitialStopFocus = () => {
 
   useEffect(() => {
     if (!map || !stop || pannedStopIds.has(stop.externalId)) return;
-    pannedStopIds.add(stop.externalId);
+    const focus = () => {
+      pannedStopIds.add(stop.externalId);
 
-    // Zoom before panning, and pan before offsetting: `panBy` is measured in
-    // screen pixels, so it only means the right distance on the ground once the
-    // zoom it will be read at is the current one.
-    const zoom = map.getZoom();
-    if (zoom === undefined || zoom < FOCUS_ZOOM) map.setZoom(FOCUS_ZOOM);
-    map.panTo({ lat: stop.latitude, lng: stop.longitude });
+      // Zoom before panning, and pan before offsetting: `panBy` is measured in
+      // screen pixels, so it only means the right distance on the ground once the
+      // zoom it will be read at is the current one.
+      const zoom = map.getZoom();
+      if (zoom === undefined || zoom < FOCUS_ZOOM) map.setZoom(FOCUS_ZOOM);
+      map.panTo({ lat: stop.latitude, lng: stop.longitude });
 
-    // Dead centre is behind the desktop column. Shoving the centre west puts the
-    // stop in the middle of the map that is actually visible, which is the only
-    // part of a `?stop=` link that has to land.
-    if (isDesktop) map.panBy(-PANEL_PAN_OFFSET_PX, 0);
+      // Dead centre is behind the desktop column. Shoving the centre west puts the
+      // stop in the middle of the map that is actually visible, which is the only
+      // part of a `?stop=` link that has to land.
+      if (isDesktop) map.panBy(-PANEL_PAN_OFFSET_PX, 0);
+    };
+
+    // A new map applies its opening bounds a moment after it is created, over any
+    // zoom or pan made before that.
+    if (map.getBounds()) return focus();
+    const listener = google.maps.event.addListenerOnce(
+      map,
+      "bounds_changed",
+      focus,
+    );
+    return () => listener.remove();
   }, [map, stop, isDesktop]);
 
   // Both layers, since either can already be drawing this stop: a `?stop=` link to
