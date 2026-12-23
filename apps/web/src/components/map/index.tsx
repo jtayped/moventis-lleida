@@ -11,6 +11,7 @@ import MapPinsRenderer from "@/components/map/pins/pins-renderer";
 import RoutePaths from "@/components/map/route-paths";
 import BusMarkersRenderer from "@/components/map/bus-markers-renderer";
 import InitialStopFocus from "@/components/map/initial-stop-focus";
+import SelectionLoadingMap from "@/components/map/selection-loading-map";
 import { Button } from "../ui/button";
 import { MAPS_MAP_ID } from "@/lib/public-env";
 import SearchPanel from "@/components/map/search-panel";
@@ -318,6 +319,12 @@ const BusMap = () => {
         bounds={INITIAL_BOUNDS}
         restrictions={{ latLngBounds: RESTRICTED_BOUNDS, strictBounds: false }}
         className="h-screen w-full"
+        loading={(mapCreated) => (
+          <SelectionLoadingMap
+            showLines={!directions.isOpen}
+            mapCreated={mapCreated}
+          />
+        )}
       >
         {/* Inside the map (it reads the camera) and around the pins (they read
             the result), so one camera listener and one capped set serve all

@@ -109,10 +109,7 @@ const ca = {
     lines: "línies",
     stops: "parades",
   },
-  loading: {
-    logoAlt: "Logo",
-    text: "carregant...",
-  },
+  loadingMap: "carregant el mapa",
 };
 
 export type MapCopy = typeof ca;
@@ -226,10 +223,7 @@ const es: MapCopy = {
     lines: "líneas",
     stops: "paradas",
   },
-  loading: {
-    logoAlt: "logo",
-    text: "cargando...",
-  },
+  loadingMap: "cargando el mapa",
 };
 
 export const mapCopy: Record<Lang, MapCopy> = { ca, es };
