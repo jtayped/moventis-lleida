@@ -142,6 +142,12 @@ interface BusFinderValue {
    * markers stacked at identical coordinates.
    */
   preferidesStops: Stop[];
+  /**
+   * The colour of a stop's pin: the selected line's, if it is the only one and
+   * serves the stop. Saved and linked stops can be off that line, and those keep
+   * the default pin.
+   */
+  pinColorOf: (stop: Pick<Stop, "externalId">) => string | undefined;
   /** How many stops are saved, whether or not they're being shown. */
   preferidesCount: number;
   /** Whether saved stops are drawn on the map. */
@@ -259,6 +265,15 @@ export const BusFinderProvider = ({
     }
     return [...map.values()];
   }, [routeStopLists]);
+
+  const pinColorOf = useMemo<BusFinderValue["pinColorOf"]>(() => {
+    const color =
+      selectedRoutes.length === 1
+        ? routes.find((r) => r.code === selectedRoutes[0])?.color
+        : undefined;
+    const onLine = new Set(routeStops.map((s) => s.externalId));
+    return (stop) => (onLine.has(stop.externalId) ? color : undefined);
+  }, [selectedRoutes, routes, routeStops]);
 
   // Apply client-side name filter when routes are selected and a query is typed.
   const stops = useMemo(() => {
@@ -488,6 +503,7 @@ export const BusFinderProvider = ({
       selectedStopId,
       isBusLocationEnabled,
       preferidesStops,
+      pinColorOf,
       preferidesCount: preferidesIds.length,
       showPreferides,
       togglePreferides: trackedTogglePreferides,
@@ -514,6 +530,7 @@ export const BusFinderProvider = ({
       selectedStopId,
       isBusLocationEnabled,
       preferidesStops,
+      pinColorOf,
       preferidesIds.length,
       showPreferides,
       trackedTogglePreferides,

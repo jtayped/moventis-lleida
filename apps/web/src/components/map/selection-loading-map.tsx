@@ -18,31 +18,37 @@ const point = (lat: number, lng: number) =>
     .join(" ");
 
 /** Stops as lines of no length with round ends, which draw a circle. */
+const dots = (stops: Stop[]) =>
+  stops.map((s) => `M${point(s.latitude, s.longitude)}h0`).join("");
+
 const Pins = ({
   stops,
-  color,
+  colorOf,
   style,
 }: {
   stops: Stop[];
-  color?: string;
+  colorOf: (stop: Stop) => string | undefined;
   style?: CSSProperties;
 }) => {
-  const d = stops.map((s) => `M${point(s.latitude, s.longitude)}h0`).join("");
+  const colors = [...new Set(stops.map(colorOf))];
   return (
     <g style={style}>
       {/* A marker stands on its coordinate, so its centre is half a pin above. */}
       <g className="translate-y-[calc(max(var(--pin),var(--pin-rim))/-2/var(--scale))]">
         <path
-          d={d}
+          d={dots(stops)}
           vectorEffect="non-scaling-stroke"
           className="stroke-white stroke-(length:--pin-rim)"
         />
-        <path
-          d={d}
-          vectorEffect="non-scaling-stroke"
-          className={cn("stroke-(length:--pin)", !color && "stroke-primary")}
-          style={{ stroke: color }}
-        />
+        {colors.map((color) => (
+          <path
+            key={color ?? "default"}
+            d={dots(stops.filter((s) => colorOf(s) === color))}
+            vectorEffect="non-scaling-stroke"
+            className={cn("stroke-(length:--pin)", !color && "stroke-primary")}
+            style={{ stroke: color }}
+          />
+        ))}
       </g>
     </g>
   );
@@ -60,10 +66,9 @@ const SelectionLoadingMap = ({
   mapCreated,
 }: SelectionLoadingMapProps) => {
   const {
-    routes,
     stops,
     preferidesStops,
-    selectedRoutes,
+    pinColorOf,
     selectedStopId,
     showPreferides,
     isPreferida,
@@ -92,10 +97,6 @@ const SelectionLoadingMap = ({
     drawn.push(stop);
   }
   const isSaved = (s: Stop) => showPreferides && isPreferida(s.externalId);
-  const color =
-    selectedRoutes.length === 1
-      ? routes.find((r) => r.code === selectedRoutes[0])?.color
-      : undefined;
 
   return (
     <LoadingMap
@@ -125,11 +126,11 @@ const SelectionLoadingMap = ({
             vectorEffect="non-scaling-stroke"
           />
         ))}
-      <Pins stops={drawn.filter((s) => !isSaved(s))} color={color} />
+      <Pins stops={drawn.filter((s) => !isSaved(s))} colorOf={pinColorOf} />
       {/* Saved stops keep their full pin at every zoom, as on the real map. */}
       <Pins
         stops={drawn.filter(isSaved)}
-        color={color}
+        colorOf={pinColorOf}
         style={pinVars("medium")}
       />
     </LoadingMap>
