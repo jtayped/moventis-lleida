@@ -159,10 +159,11 @@ export const StopDetailsHeader = ({
             className={cn(
               "bg-muted/60 flex items-center rounded-md py-0.5",
               // The sheet's strip is one row at any width: the pills split it
-              // evenly, and one too narrow for both halves drops the time under
-              // the badge. The panel has the room to wrap.
+              // evenly, with the time under the badge so that they look the same
+              // at a stop with one line and at one with ten. The panel has the
+              // room to wrap.
               isSheet
-                ? "max-w-20 min-w-0 flex-1 flex-wrap justify-center gap-x-1"
+                ? "max-w-14 min-w-0 flex-1 flex-col"
                 : "shrink-0 gap-1 pr-1 pl-0.5",
             )}
           >
@@ -209,7 +210,9 @@ export const StopDetailsHeader = ({
   // smallest one shows nothing else: `PEEK_CONTENT_PX` is this at its tallest.
   if (isSheet) {
     return (
-      <div className="border-b">
+      // The times fade out as they scroll under the header. The fade is as tall as
+      // the blank space the list starts with, so it covers nothing at rest.
+      <div className="after:from-background relative after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:z-10 after:h-4 after:bg-gradient-to-b after:to-transparent">
         <div className="flex min-h-11 items-center gap-1 pr-2 pl-4">
           <h2 className="line-clamp-2 min-w-0 flex-1 text-[17px] leading-5 font-bold">
             {name}

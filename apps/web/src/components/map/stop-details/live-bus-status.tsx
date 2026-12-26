@@ -150,7 +150,7 @@ export default function LiveBusStatus(props: LiveBusSummary) {
  * short form cannot say that the positions are deduced, or that a failure here
  * leaves the arrival times alone.
  *
- * `children` is the right-hand end of the row. It holds its place when there is
+ * `children` is the right-hand end of the row, or all of it when there is
  * nothing to say about the map.
  */
 export function LiveBusStatusLine({
@@ -201,7 +201,14 @@ export function LiveBusStatusLine({
             />
           </button>
         )}
-        <div className="ml-auto flex shrink-0 items-center">{children}</div>
+        <div
+          className={cn(
+            "flex items-center",
+            message ? "ml-auto shrink-0" : "flex-1",
+          )}
+        >
+          {children}
+        </div>
       </div>
       {message && expanded && (
         <div className="space-y-0.5 pb-2">

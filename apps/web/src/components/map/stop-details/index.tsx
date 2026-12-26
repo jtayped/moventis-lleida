@@ -670,7 +670,8 @@ const StopDetails = memo(function StopDetails({
               <RefreshButton
                 isFetching={isFetching}
                 refetch={refetch}
-                className="-mr-2 size-8 [&_svg]:size-3.5"
+                // As wide as the close button, so the two icons line up.
+                className="-mr-2 ml-auto h-8 w-9 [&_svg]:size-4"
               />
             </LiveBusStatusLine>
             {stopNotices}

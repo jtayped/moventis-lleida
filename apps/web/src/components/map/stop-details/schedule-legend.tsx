@@ -19,7 +19,7 @@ import { stopDetailsCopy } from "@/i18n/copy/stop-details";
 export default function ScheduleLegend() {
   const t = stopDetailsCopy[useLang()].legend;
   return (
-    <dl className="text-muted-foreground mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[10px]">
+    <dl className="text-muted-foreground mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px]">
       <div className="flex items-center gap-1.5">
         <dt>
           <TimeSourceBadge isRealTime className="text-[10px]" />
