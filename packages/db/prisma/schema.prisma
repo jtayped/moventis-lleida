@@ -15,7 +15,7 @@ model Route {
     code  String
     color String
 
-    // Aggregated route geometry derived from principal outbound variants.
+    // Every variant's geometry, both directions, merged so each street is drawn once.
     // Shape: { paths: [lng, lat][][] }. Null until first scraper run.
     path Json?
 

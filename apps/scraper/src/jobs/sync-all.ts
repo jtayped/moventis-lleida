@@ -12,6 +12,7 @@ import {
   type ResolvedLine,
 } from "../lib/discovery.js";
 import { parseKmlPath } from "../lib/kml.js";
+import { mergePaths } from "../lib/merge-paths.js";
 import { normalizeName } from "../lib/normalize.js";
 import { onceAtATime } from "../lib/once-at-a-time.js";
 import { shouldPrune } from "../lib/prune.js";
@@ -244,12 +245,14 @@ async function syncLine(line: ResolvedLine, seen: SeenStops): Promise<void> {
     });
   }
 
-  // Derive aggregated Route.path from the principal outbound variants
-  const principalVariants = await db.routeVariant.findMany({
-    where: { routeId: route.id, isPrincipal: true, direction: "I" },
+  // Route.path covers every variant, in both directions, because the map pins
+  // every variant's stops: a street only the return trip uses needs its line too.
+  // Merged, because the variants share most streets and would draw as a tangle.
+  const variants = await db.routeVariant.findMany({
+    where: { routeId: route.id },
     select: { geometry: true },
   });
-  const aggregatedPaths = principalVariants.flatMap((v) => {
+  const aggregatedPaths = variants.flatMap((v) => {
     const g = v.geometry as { paths: [number, number][][] } | null;
     return g?.paths ?? [];
   });
@@ -259,7 +262,7 @@ async function syncLine(line: ResolvedLine, seen: SeenStops): Promise<void> {
   if (aggregatedPaths.length > 0) {
     await db.route.update({
       where: { id: route.id },
-      data: { path: { paths: aggregatedPaths } },
+      data: { path: { paths: mergePaths(aggregatedPaths) } },
     });
   }
 
