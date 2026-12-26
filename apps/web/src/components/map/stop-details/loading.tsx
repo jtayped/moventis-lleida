@@ -6,15 +6,15 @@ import {
 
 const StopDetailsSkeleton = ({ variant }: { variant: StopDetailsVariant }) =>
   variant === "sheet" ? (
-    // The pinned header's own rows and hairline, so nothing moves when the
+    // The pinned header's own rows, so nothing moves when the
     // stop arrives.
     <StopDetailsShell variant={variant} className="p-0">
       <div className="flex h-11 items-center px-4">
         <Skeleton className="h-5 w-48" />
       </div>
-      <div className="flex gap-1 border-b px-4 pt-1.5 pb-2.5">
+      <div className="flex gap-1 px-4 pt-1.5 pb-2.5">
         {Array.from({ length: 4 }, (_, i) => (
-          <Skeleton key={i} className="h-[22px] max-w-20 flex-1" />
+          <Skeleton key={i} className="h-[39px] max-w-14 flex-1" />
         ))}
       </div>
       <div className="space-y-4 px-4 pt-4">
