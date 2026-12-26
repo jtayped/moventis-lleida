@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState, useMemo } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useMap } from "@vis.gl/react-google-maps";
 import MapPin from "./pin";
 import type { Stop } from "@moventis/db";
@@ -14,8 +14,7 @@ const MapPinsRenderer = React.memo(({ stops }: { stops: Stop[] }) => {
   const {
     selectStop,
     selectedStopId,
-    routes,
-    selectedRoutes,
+    pinColorOf,
     isPreferida,
     showPreferides,
   } = useBusFinder();
@@ -51,11 +50,6 @@ const MapPinsRenderer = React.memo(({ stops }: { stops: Stop[] }) => {
     getZoomBucket(map?.getZoom() ?? 12),
   );
 
-  const primaryPinColor = useMemo(() => {
-    if (selectedRoutes.length !== 1) return undefined;
-    return routes.find((r) => r.code === selectedRoutes[0])?.color;
-  }, [selectedRoutes, routes]);
-
   useEffect(() => {
     if (!map) return;
 
@@ -90,7 +84,7 @@ const MapPinsRenderer = React.memo(({ stops }: { stops: Stop[] }) => {
             zoomBucket={preferida ? promote(zoomBucket) : zoomBucket}
             isSelected={stop.externalId === selectedStopId}
             onClick={handleClick}
-            pinColor={primaryPinColor}
+            pinColor={pinColorOf(stop)}
             isPreferida={preferida}
             eta={etas.get(stop.externalId)}
           />
